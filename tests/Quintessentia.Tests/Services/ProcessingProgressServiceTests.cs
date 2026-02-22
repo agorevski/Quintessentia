@@ -173,8 +173,8 @@ namespace Quintessentia.Tests.Services
             _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync("/path/to/episode.mp3");
             
             _audioServiceMock
-                .Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                .Callback<string, Action<ProcessingStatus>, CancellationToken>((id, onProgress, ct) =>
+                .Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
+                .Callback<string, Action<ProcessingStatus>, AzureOpenAISettings?, CancellationToken>((id, onProgress, settings, ct) =>
                 {
                     onProgress(new ProcessingStatus { Stage = "transcribing" });
                     onProgress(new ProcessingStatus { Stage = "summarizing" });
@@ -212,7 +212,7 @@ namespace Quintessentia.Tests.Services
             _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(true);
             _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
             _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync("/path/to/episode.mp3");
-            _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
+            _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync("/path/to/summary.mp3");
 
             Task OnProgress(ProcessingStatus status)
@@ -342,7 +342,7 @@ namespace Quintessentia.Tests.Services
             _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
             _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
             _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-            _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
+            _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(summaryPath);
 
             // Act
@@ -381,7 +381,7 @@ namespace Quintessentia.Tests.Services
                 _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
+                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync("/path/to/summary.mp3");
 
                 // Act
@@ -419,7 +419,7 @@ namespace Quintessentia.Tests.Services
                 _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
+                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync("/path/to/summary.mp3");
 
                 // Act
@@ -457,7 +457,7 @@ namespace Quintessentia.Tests.Services
                 _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
+                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync("/path/to/summary.mp3");
 
                 // Act
@@ -497,7 +497,7 @@ namespace Quintessentia.Tests.Services
                 _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
+                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync("/path/to/summary.mp3");
 
                 // Act
@@ -535,7 +535,7 @@ namespace Quintessentia.Tests.Services
                 _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
+                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync("/path/to/summary.mp3");
 
                 // Act

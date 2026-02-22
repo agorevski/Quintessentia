@@ -60,9 +60,14 @@ namespace Quintessentia.Services.HealthChecks
                 await Task.CompletedTask; // Satisfy async requirement
                 return HealthCheckResult.Healthy("Azure OpenAI is configured correctly");
             }
-            catch (Exception ex)
+            catch (UriFormatException ex)
             {
-                _logger.LogWarning(ex, "Azure OpenAI health check failed");
+                _logger.LogWarning(ex, "Azure OpenAI endpoint URI format is invalid");
+                return HealthCheckResult.Unhealthy("Azure OpenAI endpoint URI is invalid", ex);
+            }
+            catch (ArgumentException ex)
+            {
+                _logger.LogWarning(ex, "Azure OpenAI configuration argument is invalid");
                 return HealthCheckResult.Unhealthy("Azure OpenAI configuration is invalid", ex);
             }
         }

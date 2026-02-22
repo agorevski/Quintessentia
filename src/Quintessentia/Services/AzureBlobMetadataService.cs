@@ -12,31 +12,26 @@ namespace Quintessentia.Services
     {
         private readonly IStorageService _storageService;
         private readonly ILogger<AzureBlobMetadataService> _logger;
-        private readonly IConfiguration _configuration;
+        private readonly IStorageConfiguration _storageConfiguration;
         private readonly JsonSerializerOptions _jsonOptions;
 
         public AzureBlobMetadataService(
             IStorageService storageService,
             JsonOptionsService jsonOptionsService,
             ILogger<AzureBlobMetadataService> logger,
-            IConfiguration configuration)
+            IStorageConfiguration storageConfiguration)
         {
             _storageService = storageService;
             _logger = logger;
-            _configuration = configuration;
+            _storageConfiguration = storageConfiguration;
             _jsonOptions = jsonOptionsService.Options;
-        }
-
-        private string GetContainerName(string containerType)
-        {
-            return _configuration[$"AzureStorage:Containers:{containerType}"] ?? containerType.ToLower();
         }
 
         public async Task<AudioEpisode?> GetEpisodeMetadataAsync(string cacheKey, CancellationToken cancellationToken = default)
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 var metadataPath = $"{cacheKey}.json";
 
                 if (!await _storageService.ExistsAsync(containerName, metadataPath, cancellationToken))
@@ -69,7 +64,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 var metadataPath = $"{episode.CacheKey}.json";
 
                 using var stream = new MemoryStream();
@@ -96,7 +91,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 
                 // Check if both the audio file and metadata exist
                 var audioExists = await _storageService.ExistsAsync(containerName, $"{cacheKey}.mp3", cancellationToken);
@@ -115,7 +110,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 var metadataPath = $"{cacheKey}_summary.json";
 
                 if (!await _storageService.ExistsAsync(containerName, metadataPath, cancellationToken))
@@ -148,7 +143,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 var metadataPath = $"{cacheKey}_summary.json";
 
                 using var stream = new MemoryStream();
@@ -175,7 +170,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 
                 // Check if both the summary audio and metadata exist
                 var audioExists = await _storageService.ExistsAsync(containerName, $"{cacheKey}_summary.mp3", cancellationToken);
@@ -194,7 +189,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 
                 // Delete both audio and metadata
                 await _storageService.DeleteAsync(containerName, $"{cacheKey}.mp3", cancellationToken);
@@ -213,7 +208,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 
                 // Delete summary audio and metadata
                 await _storageService.DeleteAsync(containerName, $"{cacheKey}_summary.mp3", cancellationToken);

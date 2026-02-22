@@ -12,6 +12,12 @@ namespace Quintessentia.Constants
         public const long MaxAudioFileSizeBytes = 5 * 1024 * 1024; // 5MB
 
         /// <summary>
+        /// Maximum file size in bytes allowed for download from external URLs.
+        /// Prevents disk exhaustion from extremely large files.
+        /// </summary>
+        public const long MaxDownloadFileSizeBytes = 500 * 1024 * 1024; // 500MB
+
+        /// <summary>
         /// Overlap in seconds between audio chunks to avoid losing words at boundaries.
         /// </summary>
         public const int ChunkOverlapSeconds = 1;

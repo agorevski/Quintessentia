@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.RateLimiting;
 using Quintessentia.Controllers;
 using Quintessentia.Middleware;
 using Quintessentia.Services;
@@ -15,7 +16,6 @@ builder.Services.AddScoped<DownloadController>();
 builder.Services.AddScoped<StreamController>();
 builder.Services.AddScoped<ResultController>();
 builder.Services.AddHttpClient();
-builder.Services.AddHttpContextAccessor();
 
 // Register shared JSON serializer options
 builder.Services.AddSingleton<JsonOptionsService>();
@@ -59,6 +59,19 @@ builder.Services.AddHealthChecks()
     .AddCheck<AzureBlobStorageHealthCheck>("azure-blob-storage", tags: ["azure", "storage"])
     .AddCheck<AzureOpenAIHealthCheck>("azure-openai", tags: ["azure", "ai"]);
 
+// Add rate limiting for processing endpoints
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddFixedWindowLimiter("processing", limiterOptions =>
+    {
+        limiterOptions.PermitLimit = 5;
+        limiterOptions.Window = TimeSpan.FromMinutes(1);
+        limiterOptions.QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst;
+        limiterOptions.QueueLimit = 2;
+    });
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+});
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
@@ -76,6 +89,8 @@ if (app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
 }
 app.UseRouting();
+
+app.UseRateLimiter();
 
 // Add correlation ID middleware for request tracing
 app.UseCorrelationId();

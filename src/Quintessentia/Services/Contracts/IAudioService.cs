@@ -43,18 +43,20 @@ namespace Quintessentia.Services.Contracts
         /// Processes an audio episode through the full AI pipeline: transcription, summarization, and TTS.
         /// </summary>
         /// <param name="episodeId">The episode ID or cache key.</param>
+        /// <param name="settings">Optional custom Azure OpenAI settings.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>Path to the generated summary MP3 file.</returns>
-        Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, CancellationToken cancellationToken = default);
+        Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Processes an audio episode through the full AI pipeline with progress updates.
         /// </summary>
         /// <param name="episodeId">The episode ID or cache key.</param>
         /// <param name="progressCallback">Callback to report progress updates.</param>
+        /// <param name="settings">Optional custom Azure OpenAI settings.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>Path to the generated summary MP3 file.</returns>
-        Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, Action<ProcessingStatus>? progressCallback, CancellationToken cancellationToken = default);
+        Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, Action<ProcessingStatus>? progressCallback, AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Gets the path to a cached summary MP3 file.

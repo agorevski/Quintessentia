@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Quintessentia.Models;
 using Quintessentia.Services;
 using Quintessentia.Services.Contracts;
+using Quintessentia.Utilities;
 using System.Diagnostics;
 
 namespace Quintessentia.Controllers
@@ -81,6 +83,7 @@ namespace Quintessentia.Controllers
         }
 
         [HttpPost]
+        [EnableRateLimiting("processing")]
         public async Task<IActionResult> ProcessAndSummarize(
             string audioUrl,
             string? settingsEndpoint = null,
@@ -101,7 +104,7 @@ namespace Quintessentia.Controllers
                     return CreateErrorResult("MP3 URL is required.");
                 }
 
-                AzureOpenAISettings? customSettings = CreateCustomSettings(
+                AzureOpenAISettings? customSettings = AzureOpenAISettings.CreateFromParameters(
                     settingsEndpoint, settingsKey, settingsWhisperDeployment,
                     settingsGptDeployment, settingsTtsDeployment, settingsTtsSpeedRatio,
                     settingsTtsResponseFormat, settingsEnableAutoplay);
@@ -129,11 +132,11 @@ namespace Quintessentia.Controllers
                 }
 
                 _logger.LogInformation("Starting AI processing pipeline for episode: {CacheKey}", cacheKey);
-                var summaryAudioPath = await _audioService.ProcessAndSummarizeEpisodeAsync(cacheKey, cancellationToken);
+                var summaryAudioPath = await _audioService.ProcessAndSummarizeEpisodeAsync(cacheKey, customSettings, cancellationToken);
 
                 stopwatch.Stop();
 
-                var (summaryText, transcriptWordCount, summaryWordCount) = await LoadProcessingResultsAsync(episodePath, cacheKey);
+                var (summaryText, transcriptWordCount, summaryWordCount) = await ProcessingHelper.LoadProcessingResultsAsync(episodePath, cacheKey);
 
                 var result = new AudioProcessResult
                 {
@@ -167,59 +170,6 @@ namespace Quintessentia.Controllers
                 _logger.LogError(ex, "Invalid operation error processing audio URL: {Url}", audioUrl);
                 return CreateErrorResult($"An error occurred while processing your request: {ex.Message}");
             }
-        }
-
-        private static AzureOpenAISettings? CreateCustomSettings(
-            string? endpoint, string? key, string? whisperDeployment,
-            string? gptDeployment, string? ttsDeployment, float? ttsSpeedRatio,
-            string? ttsResponseFormat, bool? enableAutoplay)
-        {
-            if (!string.IsNullOrWhiteSpace(endpoint) ||
-                !string.IsNullOrWhiteSpace(key) ||
-                !string.IsNullOrWhiteSpace(whisperDeployment) ||
-                !string.IsNullOrWhiteSpace(gptDeployment) ||
-                !string.IsNullOrWhiteSpace(ttsDeployment) ||
-                ttsSpeedRatio.HasValue ||
-                !string.IsNullOrWhiteSpace(ttsResponseFormat) ||
-                enableAutoplay.HasValue)
-            {
-                return new AzureOpenAISettings
-                {
-                    Endpoint = endpoint,
-                    Key = key,
-                    WhisperDeployment = whisperDeployment,
-                    GptDeployment = gptDeployment,
-                    TtsDeployment = ttsDeployment,
-                    TtsSpeedRatio = ttsSpeedRatio,
-                    TtsResponseFormat = ttsResponseFormat,
-                    EnableAutoplay = enableAutoplay
-                };
-            }
-            return null;
-        }
-
-        private static async Task<(string? summaryText, int? transcriptWordCount, int? summaryWordCount)> LoadProcessingResultsAsync(string episodePath, string cacheKey)
-        {
-            var transcriptPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_transcript.txt");
-            var summaryTextPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_summary.txt");
-
-            string? summaryText = null;
-            int? transcriptWordCount = null;
-            int? summaryWordCount = null;
-
-            if (System.IO.File.Exists(summaryTextPath))
-            {
-                summaryText = Utilities.TextHelper.TrimNonAlphanumeric(await System.IO.File.ReadAllTextAsync(summaryTextPath));
-                summaryWordCount = summaryText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-            }
-
-            if (System.IO.File.Exists(transcriptPath))
-            {
-                var transcript = await System.IO.File.ReadAllTextAsync(transcriptPath);
-                transcriptWordCount = transcript.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-            }
-
-            return (summaryText, transcriptWordCount, summaryWordCount);
         }
     }
 }

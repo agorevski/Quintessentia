@@ -94,7 +94,7 @@ namespace Quintessentia.Services
                 var summaryAudioPath = await _audioService.ProcessAndSummarizeEpisodeAsync(cacheKey, async (status) =>
                 {
                     await onProgress(status);
-                }, cancellationToken);
+                }, null, cancellationToken);
 
                 stopwatch.Stop();
 

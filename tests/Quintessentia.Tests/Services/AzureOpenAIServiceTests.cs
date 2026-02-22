@@ -1,7 +1,6 @@
 using Azure;
 using Azure.AI.OpenAI;
 using FluentAssertions;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -18,14 +17,12 @@ namespace Quintessentia.Tests.Services
     {
         private readonly Mock<ILogger<AzureOpenAIService>> _loggerMock;
         private readonly Mock<IConfiguration> _configurationMock;
-        private readonly Mock<IHttpContextAccessor> _httpContextAccessorMock;
-        private readonly IConfiguration _configuration;
+                private readonly IConfiguration _configuration;
 
         public AzureOpenAIServiceTests()
         {
             _loggerMock = new Mock<ILogger<AzureOpenAIService>>();
             _configurationMock = new Mock<IConfiguration>();
-            _httpContextAccessorMock = new Mock<IHttpContextAccessor>();
 
             // Setup configuration with valid values
             var configDict = new Dictionary<string, string>
@@ -50,7 +47,7 @@ namespace Quintessentia.Tests.Services
         public void Constructor_WithValidConfiguration_InitializesSuccessfully()
         {
             // Act
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             // Assert
             service.Should().NotBeNull();
@@ -72,7 +69,7 @@ namespace Quintessentia.Tests.Services
 
             // Act & Assert
             var exception = Assert.Throws<InvalidOperationException>(() =>
-                new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object));
+                new AzureOpenAIService(_loggerMock.Object, config));
             exception.Message.Should().Contain("endpoint not configured");
         }
 
@@ -92,7 +89,7 @@ namespace Quintessentia.Tests.Services
 
             // Act & Assert
             var exception = Assert.Throws<InvalidOperationException>(() =>
-                new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object));
+                new AzureOpenAIService(_loggerMock.Object, config));
             exception.Message.Should().Contain("key not configured");
         }
 
@@ -112,7 +109,7 @@ namespace Quintessentia.Tests.Services
 
             // Act & Assert
             var exception = Assert.Throws<InvalidOperationException>(() =>
-                new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object));
+                new AzureOpenAIService(_loggerMock.Object, config));
             exception.Message.Should().Contain("Speech-to-Text deployment name not configured");
         }
 
@@ -132,7 +129,7 @@ namespace Quintessentia.Tests.Services
 
             // Act & Assert
             var exception = Assert.Throws<InvalidOperationException>(() =>
-                new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object));
+                new AzureOpenAIService(_loggerMock.Object, config));
             exception.Message.Should().Contain("GPT deployment name not configured");
         }
 
@@ -152,7 +149,7 @@ namespace Quintessentia.Tests.Services
 
             // Act & Assert
             var exception = Assert.Throws<InvalidOperationException>(() =>
-                new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object));
+                new AzureOpenAIService(_loggerMock.Object, config));
             exception.Message.Should().Contain("Text-to-Speech deployment name not configured");
         }
 
@@ -164,7 +161,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WithNonExistentFile_ThrowsFileNotFoundException()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var nonExistentFile = Path.Combine(Path.GetTempPath(), "nonexistent_audio.mp3");
 
             // Act & Assert
@@ -176,7 +173,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WhenCancelled_ThrowsOperationCanceledException()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var tempFile = Path.GetTempFileName();
             File.WriteAllText(tempFile, "test audio data");
 
@@ -187,7 +184,7 @@ namespace Quintessentia.Tests.Services
             {
                 // Act & Assert
                 await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                    service.TranscribeAudioAsync(tempFile, cts.Token));
+                    service.TranscribeAudioAsync(tempFile, null, cts.Token));
             }
             finally
             {
@@ -205,7 +202,7 @@ namespace Quintessentia.Tests.Services
         public async Task SummarizeTranscriptAsync_WhenCancelled_ThrowsOperationCanceledException()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var transcript = "This is a test transcript.";
 
             var cts = new CancellationTokenSource();
@@ -213,7 +210,7 @@ namespace Quintessentia.Tests.Services
 
             // Act & Assert
             await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                service.SummarizeTranscriptAsync(transcript, cts.Token));
+                service.SummarizeTranscriptAsync(transcript, null, cts.Token));
         }
 
         #endregion
@@ -224,7 +221,7 @@ namespace Quintessentia.Tests.Services
         public async Task GenerateSpeechAsync_WhenCancelled_ThrowsOperationCanceledException()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var text = "This is test text.";
             var outputPath = Path.Combine(Path.GetTempPath(), "test_speech.mp3");
 
@@ -233,14 +230,14 @@ namespace Quintessentia.Tests.Services
 
             // Act & Assert
             await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                service.GenerateSpeechAsync(text, outputPath, cts.Token));
+                service.GenerateSpeechAsync(text, outputPath, null, cts.Token));
         }
 
         [Fact]
         public async Task GenerateSpeechAsync_CreatesOutputDirectory_WhenNotExists()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var text = "This is test text.";
             var tempDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
             var outputPath = Path.Combine(tempDir, "subdir", "test_speech.mp3");
@@ -254,7 +251,7 @@ namespace Quintessentia.Tests.Services
                 // Act - This will fail at Azure client call, but should create directory first
                 try
                 {
-                    await service.GenerateSpeechAsync(text, outputPath, CancellationToken.None);
+                    await service.GenerateSpeechAsync(text, outputPath, null, CancellationToken.None);
                 }
                 catch
                 {
@@ -288,12 +285,7 @@ namespace Quintessentia.Tests.Services
                 WhisperDeployment = "custom-whisper-deployment"
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             var tempFile = Path.GetTempFileName();
             File.WriteAllBytes(tempFile, new byte[100]); // Small file
@@ -301,7 +293,7 @@ namespace Quintessentia.Tests.Services
             try
             {
                 // Act & Assert - Will fail at Azure API call but exercises GetSTTClientAndDeployment
-                await Assert.ThrowsAnyAsync<Exception>(() => service.TranscribeAudioAsync(tempFile));
+                await Assert.ThrowsAnyAsync<Exception>(() => service.TranscribeAudioAsync(tempFile, customSettings));
             }
             finally
             {
@@ -319,12 +311,7 @@ namespace Quintessentia.Tests.Services
                 Endpoint = "https://partial-custom.openai.azure.com"
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             var tempFile = Path.GetTempFileName();
             File.WriteAllBytes(tempFile, new byte[100]);
@@ -332,7 +319,7 @@ namespace Quintessentia.Tests.Services
             try
             {
                 // Act & Assert - Tests null coalescing logic
-                await Assert.ThrowsAnyAsync<Exception>(() => service.TranscribeAudioAsync(tempFile));
+                await Assert.ThrowsAnyAsync<Exception>(() => service.TranscribeAudioAsync(tempFile, customSettings));
             }
             finally
             {
@@ -352,16 +339,11 @@ namespace Quintessentia.Tests.Services
                 GptDeployment = "custom-gpt-deployment"
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             // Act & Assert - Will fail at Azure API call but exercises GetGPTClientAndDeployment
             await Assert.ThrowsAnyAsync<Exception>(() => 
-                service.SummarizeTranscriptAsync("Test transcript for summarization."));
+                service.SummarizeTranscriptAsync("Test transcript for summarization.", customSettings));
         }
 
         [Fact]
@@ -373,16 +355,11 @@ namespace Quintessentia.Tests.Services
                 Key = "custom-only-key"
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             // Act & Assert - Tests null coalescing for GPT
             await Assert.ThrowsAnyAsync<Exception>(() => 
-                service.SummarizeTranscriptAsync("Test transcript."));
+                service.SummarizeTranscriptAsync("Test transcript.", customSettings));
         }
 
         [Fact]
@@ -398,12 +375,7 @@ namespace Quintessentia.Tests.Services
                 TtsResponseFormat = "wav"
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_tts_{Guid.NewGuid()}.wav");
 
@@ -411,7 +383,7 @@ namespace Quintessentia.Tests.Services
             {
                 // Act & Assert - Will fail at Azure API call but exercises GetTTSClientAndDeployment
                 await Assert.ThrowsAnyAsync<Exception>(() => 
-                    service.GenerateSpeechAsync("Test text for speech generation.", outputPath));
+                    service.GenerateSpeechAsync("Test text for speech generation.", outputPath, customSettings));
             }
             finally
             {
@@ -429,12 +401,7 @@ namespace Quintessentia.Tests.Services
                 TtsDeployment = "custom-tts-only"
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_tts_{Guid.NewGuid()}.mp3");
 
@@ -442,7 +409,7 @@ namespace Quintessentia.Tests.Services
             {
                 // Act & Assert - Tests null coalescing for TTS
                 await Assert.ThrowsAnyAsync<Exception>(() => 
-                    service.GenerateSpeechAsync("Test text.", outputPath));
+                    service.GenerateSpeechAsync("Test text.", outputPath, customSettings));
             }
             finally
             {
@@ -460,12 +427,7 @@ namespace Quintessentia.Tests.Services
                 TtsSpeedRatio = 2.0f // Only override speed
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_speed_{Guid.NewGuid()}.mp3");
 
@@ -473,7 +435,7 @@ namespace Quintessentia.Tests.Services
             {
                 // Act & Assert
                 await Assert.ThrowsAnyAsync<Exception>(() => 
-                    service.GenerateSpeechAsync("Test text.", outputPath));
+                    service.GenerateSpeechAsync("Test text.", outputPath, customSettings));
             }
             finally
             {
@@ -491,12 +453,7 @@ namespace Quintessentia.Tests.Services
                 TtsResponseFormat = "opus" // Only override format
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_format_{Guid.NewGuid()}.opus");
 
@@ -504,7 +461,7 @@ namespace Quintessentia.Tests.Services
             {
                 // Act & Assert
                 await Assert.ThrowsAnyAsync<Exception>(() => 
-                    service.GenerateSpeechAsync("Test text.", outputPath));
+                    service.GenerateSpeechAsync("Test text.", outputPath, customSettings));
             }
             finally
             {
@@ -521,7 +478,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WithLargeFile_CallsChunkingPath()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             
             // Create a file larger than MAX_AUDIO_FILE_SIZE (5MB)
             var tempFile = Path.GetTempFileName();
@@ -548,7 +505,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WithFileBelowSizeLimit_SkipsChunking()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             
             // Create a file smaller than MAX_AUDIO_FILE_SIZE (5MB)
             var tempFile = Path.GetTempFileName();
@@ -572,7 +529,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WithExactSizeLimit_DoesNotChunk()
         {
             // Arrange - Test boundary condition
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             
             var tempFile = Path.GetTempFileName();
             var exactData = new byte[5 * 1024 * 1024]; // Exactly 5MB
@@ -595,7 +552,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WhenCancelledDuringChunking_ThrowsOperationCanceledException()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             
             var tempFile = Path.GetTempFileName();
             var largeData = new byte[6 * 1024 * 1024]; // 6MB to trigger chunking
@@ -608,7 +565,7 @@ namespace Quintessentia.Tests.Services
             {
                 // Act & Assert - Should handle cancellation in chunking path
                 await Assert.ThrowsAsync<OperationCanceledException>(() => 
-                    service.TranscribeAudioAsync(tempFile, cts.Token));
+                    service.TranscribeAudioAsync(tempFile, null, cts.Token));
             }
             finally
             {
@@ -625,7 +582,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WithEmptyFile_HandlesGracefully()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             
             var tempFile = Path.GetTempFileName();
             // File is empty (0 bytes)
@@ -647,7 +604,7 @@ namespace Quintessentia.Tests.Services
         public async Task SummarizeTranscriptAsync_WithEmptyTranscript_HandlesGracefully()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             // Act & Assert
             await Assert.ThrowsAnyAsync<Exception>(() => 
@@ -658,7 +615,7 @@ namespace Quintessentia.Tests.Services
         public async Task SummarizeTranscriptAsync_WithVeryLongTranscript_HandlesGracefully()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             
             // Create a very long transcript (simulating a long audio file)
             var longTranscript = string.Join(" ", Enumerable.Repeat("This is a test word.", 10000));
@@ -672,7 +629,7 @@ namespace Quintessentia.Tests.Services
         public async Task GenerateSpeechAsync_WithEmptyText_HandlesGracefully()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var outputPath = Path.Combine(Path.GetTempPath(), $"empty_{Guid.NewGuid()}.mp3");
 
             try
@@ -692,7 +649,7 @@ namespace Quintessentia.Tests.Services
         public async Task GenerateSpeechAsync_WithVeryLongText_HandlesGracefully()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var longText = string.Join(" ", Enumerable.Repeat("Test word.", 5000));
             var outputPath = Path.Combine(Path.GetTempPath(), $"long_{Guid.NewGuid()}.mp3");
 
@@ -713,7 +670,7 @@ namespace Quintessentia.Tests.Services
         public async Task GenerateSpeechAsync_WithInvalidOutputPath_ThrowsException()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var invalidPath = "Z:\\nonexistent\\path\\output.mp3";
 
             // Act & Assert
@@ -747,7 +704,7 @@ namespace Quintessentia.Tests.Services
                 }!)
                 .Build();
 
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_{format}_{Guid.NewGuid()}.{format}");
 
             try
@@ -782,7 +739,7 @@ namespace Quintessentia.Tests.Services
                 }!)
                 .Build();
 
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_case_{Guid.NewGuid()}.mp3");
 
             try
@@ -814,7 +771,7 @@ namespace Quintessentia.Tests.Services
                 }!)
                 .Build();
 
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_default_{Guid.NewGuid()}.mp3");
 
             try
@@ -855,7 +812,7 @@ namespace Quintessentia.Tests.Services
                 }!)
                 .Build();
 
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_speed_{speedRatio}_{Guid.NewGuid()}.mp3");
 
             try
@@ -887,7 +844,7 @@ namespace Quintessentia.Tests.Services
                 }!)
                 .Build();
 
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_default_speed_{Guid.NewGuid()}.mp3");
 
             try
@@ -919,7 +876,7 @@ namespace Quintessentia.Tests.Services
                 }!)
                 .Build();
 
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
             var outputPath = Path.Combine(Path.GetTempPath(), $"test_default_format_{Guid.NewGuid()}.mp3");
 
             try
@@ -950,73 +907,10 @@ namespace Quintessentia.Tests.Services
                 TtsResponseFormat = "flac"
             };
 
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
             // Act
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
 
             // Assert
-            service.Should().NotBeNull();
-        }
-
-        #endregion
-
-        #region Original Custom Settings Tests
-
-        [Fact]
-        public void GetCustomSettings_WithNoHttpContext_ReturnsNull()
-        {
-            // Arrange
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns((HttpContext)null!);
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
-
-            // Act - We can't directly test private method, but we can verify constructor doesn't fail
-            // The method will be called internally and should handle null gracefully
-
-            // Assert
-            service.Should().NotBeNull();
-        }
-
-        [Fact]
-        public void GetCustomSettings_WithHttpContextButNoSettings_ReturnsNull()
-        {
-            // Arrange
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(new Dictionary<object, object?>());
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
-
-            // Assert
-            service.Should().NotBeNull();
-        }
-
-        [Fact]
-        public void GetCustomSettings_WithCustomSettings_UsesCustomValues()
-        {
-            // Arrange
-            var customSettings = new AzureOpenAISettings
-            {
-                Endpoint = "https://custom.openai.azure.com",
-                Key = "custom-key",
-                WhisperDeployment = "custom-whisper",
-                GptDeployment = "custom-gpt",
-                TtsDeployment = "custom-tts",
-                TtsSpeedRatio = 1.5f,
-                TtsResponseFormat = "wav"
-            };
-
-            var items = new Dictionary<object, object?> { ["AzureOpenAISettings"] = customSettings };
-            var httpContextMock = new Mock<HttpContext>();
-            httpContextMock.Setup(x => x.Items).Returns(items);
-            _httpContextAccessorMock.Setup(x => x.HttpContext).Returns(httpContextMock.Object);
-
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
-
-            // Assert - Service should be created successfully with custom settings
             service.Should().NotBeNull();
         }
 
@@ -1048,7 +942,7 @@ namespace Quintessentia.Tests.Services
                 .Build();
 
             // Act
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
 
             // Assert - Service should handle the format configuration
             service.Should().NotBeNull();
@@ -1072,7 +966,7 @@ namespace Quintessentia.Tests.Services
                 .Build();
 
             // Act
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
 
             // Assert
             service.Should().NotBeNull();
@@ -1094,7 +988,7 @@ namespace Quintessentia.Tests.Services
                 .Build();
 
             // Act
-            var service = new AzureOpenAIService(_loggerMock.Object, config, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, config);
 
             // Assert
             service.Should().NotBeNull();
@@ -1108,7 +1002,7 @@ namespace Quintessentia.Tests.Services
         public async Task TranscribeAudioAsync_WithException_LogsAndRethrows()
         {
             // Arrange
-            var service = new AzureOpenAIService(_loggerMock.Object, _configuration, _httpContextAccessorMock.Object);
+            var service = new AzureOpenAIService(_loggerMock.Object, _configuration);
             var invalidPath = "Z:\\invalid\\path\\audio.mp3";
 
             // Act & Assert

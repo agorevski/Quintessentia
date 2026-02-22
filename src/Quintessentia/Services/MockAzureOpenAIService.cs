@@ -19,7 +19,7 @@ namespace Quintessentia.Services
             _logger.LogInformation("MockAzureOpenAIService initialized - using pre-canned responses");
         }
 
-        public async Task<string> TranscribeAudioAsync(string audioFilePath, CancellationToken cancellationToken = default)
+        public async Task<string> TranscribeAudioAsync(string audioFilePath, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             _logger.LogInformation("[MOCK] Starting transcription for file: {FilePath}", audioFilePath);
             
@@ -42,7 +42,7 @@ namespace Quintessentia.Services
             return transcript;
         }
 
-        public async Task<string> SummarizeTranscriptAsync(string transcript, CancellationToken cancellationToken = default)
+        public async Task<string> SummarizeTranscriptAsync(string transcript, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             _logger.LogInformation("[MOCK] Starting summarization. Transcript length: {Length} characters", transcript.Length);
             
@@ -66,7 +66,7 @@ namespace Quintessentia.Services
             return summary;
         }
 
-        public async Task<string> GenerateSpeechAsync(string text, string outputFilePath, CancellationToken cancellationToken = default)
+        public async Task<string> GenerateSpeechAsync(string text, string outputFilePath, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             _logger.LogInformation("[MOCK] Starting text-to-speech generation. Text length: {Length} characters", text.Length);
             

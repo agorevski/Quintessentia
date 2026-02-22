@@ -14,7 +14,7 @@ namespace Quintessentia.Tests.Services
     {
         private readonly Mock<IStorageService> _storageServiceMock;
         private readonly Mock<ILogger<AzureBlobMetadataService>> _loggerMock;
-        private readonly Mock<IConfiguration> _configurationMock;
+        private readonly Mock<IStorageConfiguration> _storageConfigurationMock;
         private readonly JsonOptionsService _jsonOptionsService;
         private readonly AzureBlobMetadataService _service;
 
@@ -22,19 +22,19 @@ namespace Quintessentia.Tests.Services
         {
             _storageServiceMock = new Mock<IStorageService>();
             _loggerMock = new Mock<ILogger<AzureBlobMetadataService>>();
-            _configurationMock = new Mock<IConfiguration>();
+            _storageConfigurationMock = new Mock<IStorageConfiguration>();
             _jsonOptionsService = new JsonOptionsService();
 
             // Setup default configuration values
-            _configurationMock.Setup(c => c["AzureStorage:Containers:Episodes"]).Returns("episodes");
-            _configurationMock.Setup(c => c["AzureStorage:Containers:Transcripts"]).Returns("transcripts");
-            _configurationMock.Setup(c => c["AzureStorage:Containers:Summaries"]).Returns("summaries");
+            _storageConfigurationMock.Setup(c => c.GetContainerName("Episodes")).Returns("episodes");
+            _storageConfigurationMock.Setup(c => c.GetContainerName("Transcripts")).Returns("transcripts");
+            _storageConfigurationMock.Setup(c => c.GetContainerName("Summaries")).Returns("summaries");
 
             _service = new AzureBlobMetadataService(
                 _storageServiceMock.Object,
                 _jsonOptionsService,
                 _loggerMock.Object,
-                _configurationMock.Object);
+                _storageConfigurationMock.Object);
         }
 
         #region GetEpisodeMetadataAsync Tests
@@ -541,16 +541,16 @@ namespace Quintessentia.Tests.Services
         public void Constructor_UsesConfiguredContainerNames()
         {
             // Arrange
-            var configMock = new Mock<IConfiguration>();
-            configMock.Setup(c => c["AzureStorage:Containers:Episodes"]).Returns("custom-episodes");
-            configMock.Setup(c => c["AzureStorage:Containers:Summaries"]).Returns("custom-summaries");
+            var storageConfigMock = new Mock<IStorageConfiguration>();
+            storageConfigMock.Setup(c => c.GetContainerName("Episodes")).Returns("custom-episodes");
+            storageConfigMock.Setup(c => c.GetContainerName("Summaries")).Returns("custom-summaries");
 
             // Act
             var service = new AzureBlobMetadataService(
                 _storageServiceMock.Object,
                 _jsonOptionsService,
                 _loggerMock.Object,
-                configMock.Object);
+                storageConfigMock.Object);
 
             // Assert
             service.Should().NotBeNull();
@@ -560,15 +560,15 @@ namespace Quintessentia.Tests.Services
         public void Constructor_UsesDefaultContainerNames_WhenNotConfigured()
         {
             // Arrange
-            var configMock = new Mock<IConfiguration>();
-            configMock.Setup(c => c["AzureStorage:Containers:Episodes"]).Returns((string)null!);
+            var storageConfigMock = new Mock<IStorageConfiguration>();
+            storageConfigMock.Setup(c => c.GetContainerName("Episodes")).Returns("episodes");
 
             // Act
             var service = new AzureBlobMetadataService(
                 _storageServiceMock.Object,
                 _jsonOptionsService,
                 _loggerMock.Object,
-                configMock.Object);
+                storageConfigMock.Object);
 
             // Assert
             service.Should().NotBeNull();

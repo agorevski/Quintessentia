@@ -36,10 +36,20 @@ namespace Quintessentia.Services.HealthChecks
 
                 return HealthCheckResult.Healthy("Azure Blob Storage is accessible");
             }
-            catch (Exception ex)
+            catch (Azure.RequestFailedException ex)
             {
-                _logger.LogWarning(ex, "Azure Blob Storage health check failed");
+                _logger.LogWarning(ex, "Azure Blob Storage health check failed with request error");
                 return HealthCheckResult.Unhealthy("Azure Blob Storage is not accessible", ex);
+            }
+            catch (UriFormatException ex)
+            {
+                _logger.LogWarning(ex, "Azure Blob Storage endpoint URI is invalid");
+                return HealthCheckResult.Unhealthy("Azure Blob Storage endpoint URI is invalid", ex);
+            }
+            catch (FormatException ex)
+            {
+                _logger.LogWarning(ex, "Azure Blob Storage connection string format is invalid");
+                return HealthCheckResult.Unhealthy("Azure Blob Storage connection string is invalid", ex);
             }
         }
     }

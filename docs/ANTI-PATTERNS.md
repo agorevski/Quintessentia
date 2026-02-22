@@ -86,6 +86,8 @@ Passing custom settings through `HttpContext.Items` dictionary creates hidden de
 1. Removed `HttpContext.Items` usage for settings passing
 2. Custom settings are now passed through explicit controller parameters
 3. The anti-pattern is no longer present in the codebase
+4. Removed `GetCustomSettings()` method and `IHttpContextAccessor` dependency from `AzureOpenAIService`
+5. Settings are now passed as explicit parameters through the `IAzureOpenAIService` interface
 
 #### Original Problem Code
 

@@ -159,6 +159,16 @@ namespace Quintessentia.Services
                 using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token);
                 response.EnsureSuccessStatusCode();
 
+                // Check Content-Length before downloading to prevent oversized files
+                var contentLength = response.Content.Headers.ContentLength;
+                if (contentLength.HasValue && contentLength.Value > AudioProcessingConstants.MaxDownloadFileSizeBytes)
+                {
+                    _logger.LogWarning("File size ({Size} bytes) exceeds maximum download limit ({Limit} bytes)",
+                        contentLength.Value, AudioProcessingConstants.MaxDownloadFileSizeBytes);
+                    throw new InvalidOperationException(
+                        $"File size ({contentLength.Value / (1024.0 * 1024.0):F1} MB) exceeds maximum allowed download size.");
+                }
+
                 // Verify content type is audio
                 var contentType = response.Content.Headers.ContentType?.MediaType;
                 if (contentType is not null && !contentType.StartsWith("audio/"))
@@ -201,12 +211,12 @@ namespace Quintessentia.Services
         }
 
         /// <inheritdoc/>
-        public async Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, CancellationToken cancellationToken = default)
+        public async Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
-            return await ProcessAndSummarizeEpisodeAsync(episodeId, null, cancellationToken);
+            return await ProcessAndSummarizeEpisodeAsync(episodeId, null, settings, cancellationToken);
         }
 
-        public async Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, Action<ProcessingStatus>? progressCallback, CancellationToken cancellationToken = default)
+        public async Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, Action<ProcessingStatus>? progressCallback, AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
 
@@ -263,7 +273,7 @@ namespace Quintessentia.Services
                     EpisodeId = cacheKey
                 });
 
-                var transcript = await _azureOpenAIService.TranscribeAudioAsync(episodePath, cancellationToken);
+                var transcript = await _azureOpenAIService.TranscribeAudioAsync(episodePath, settings, cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -296,7 +306,7 @@ namespace Quintessentia.Services
                     TranscriptWordCount = transcriptWordCount
                 });
 
-                var summary = await _azureOpenAIService.SummarizeTranscriptAsync(transcript, cancellationToken);
+                var summary = await _azureOpenAIService.SummarizeTranscriptAsync(transcript, settings, cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -334,7 +344,7 @@ namespace Quintessentia.Services
 
                 // Generate speech to temp file
                 var tempSummaryAudioPath = GetTempFilePath(cacheKey, "_summary.mp3");
-                await _azureOpenAIService.GenerateSpeechAsync(summary, tempSummaryAudioPath, cancellationToken);
+                await _azureOpenAIService.GenerateSpeechAsync(summary, tempSummaryAudioPath, settings, cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
 

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Quintessentia.Constants;
 using Quintessentia.Models;
 using Quintessentia.Services;
@@ -36,6 +37,7 @@ namespace Quintessentia.Controllers
         }
 
         [HttpGet]
+        [EnableRateLimiting("processing")]
         public async Task ProcessAndSummarizeStream(
             string audioUrl,
             string? settingsEndpoint = null,
@@ -61,7 +63,7 @@ namespace Quintessentia.Controllers
                     return;
                 }
 
-                AzureOpenAISettings? customSettings = CreateCustomSettings(
+                AzureOpenAISettings? customSettings = AzureOpenAISettings.CreateFromParameters(
                     settingsEndpoint, settingsKey, settingsWhisperDeployment,
                     settingsGptDeployment, settingsTtsDeployment, settingsTtsSpeedRatio,
                     settingsTtsResponseFormat, settingsEnableAutoplay);
@@ -115,11 +117,11 @@ namespace Quintessentia.Controllers
                 var summaryAudioPath = await _audioService.ProcessAndSummarizeEpisodeAsync(cacheKey, async (status) =>
                 {
                     await SendStatusUpdate(status);
-                }, cancellationToken);
+                }, customSettings, cancellationToken);
 
                 stopwatch.Stop();
 
-                var (summaryText, transcriptWordCount, summaryWordCount) = await LoadProcessingResultsAsync(episodePath, cacheKey, cancellationToken);
+                var (summaryText, transcriptWordCount, summaryWordCount) = await ProcessingHelper.LoadProcessingResultsAsync(episodePath, cacheKey, cancellationToken);
 
                 await SendStatusUpdate(new ProcessingStatus
                 {
@@ -167,60 +169,6 @@ namespace Quintessentia.Controllers
 
             await Response.Body.WriteAsync(bytes);
             await Response.Body.FlushAsync();
-        }
-
-        private static AzureOpenAISettings? CreateCustomSettings(
-            string? endpoint, string? key, string? whisperDeployment,
-            string? gptDeployment, string? ttsDeployment, float? ttsSpeedRatio,
-            string? ttsResponseFormat, bool? enableAutoplay)
-        {
-            if (!string.IsNullOrWhiteSpace(endpoint) ||
-                !string.IsNullOrWhiteSpace(key) ||
-                !string.IsNullOrWhiteSpace(whisperDeployment) ||
-                !string.IsNullOrWhiteSpace(gptDeployment) ||
-                !string.IsNullOrWhiteSpace(ttsDeployment) ||
-                ttsSpeedRatio.HasValue ||
-                !string.IsNullOrWhiteSpace(ttsResponseFormat) ||
-                enableAutoplay.HasValue)
-            {
-                return new AzureOpenAISettings
-                {
-                    Endpoint = endpoint,
-                    Key = key,
-                    WhisperDeployment = whisperDeployment,
-                    GptDeployment = gptDeployment,
-                    TtsDeployment = ttsDeployment,
-                    TtsSpeedRatio = ttsSpeedRatio,
-                    TtsResponseFormat = ttsResponseFormat,
-                    EnableAutoplay = enableAutoplay
-                };
-            }
-            return null;
-        }
-
-        private static async Task<(string? summaryText, int? transcriptWordCount, int? summaryWordCount)> LoadProcessingResultsAsync(
-            string episodePath, string cacheKey, CancellationToken cancellationToken)
-        {
-            var transcriptPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_transcript.txt");
-            var summaryTextPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_summary.txt");
-
-            string? summaryText = null;
-            int? transcriptWordCount = null;
-            int? summaryWordCount = null;
-
-            if (System.IO.File.Exists(summaryTextPath))
-            {
-                summaryText = TextHelper.TrimNonAlphanumeric(await System.IO.File.ReadAllTextAsync(summaryTextPath, cancellationToken));
-                summaryWordCount = summaryText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-            }
-
-            if (System.IO.File.Exists(transcriptPath))
-            {
-                var transcript = await System.IO.File.ReadAllTextAsync(transcriptPath, cancellationToken);
-                transcriptWordCount = transcript.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-            }
-
-            return (summaryText, transcriptWordCount, summaryWordCount);
         }
     }
 }

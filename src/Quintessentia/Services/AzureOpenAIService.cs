@@ -14,19 +14,19 @@ namespace Quintessentia.Services
     {
         private readonly ILogger<AzureOpenAIService> _logger;
         private readonly IConfiguration _configuration;
-        private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly AzureOpenAIClient _sttClient;
         private readonly AzureOpenAIClient _gptClient;
         private readonly AzureOpenAIClient _ttsClient;
         private readonly string _sttDeployment;
         private readonly string _gptDeployment;
         private readonly string _ttsDeployment;
+        private readonly string _ffprobePath;
+        private readonly string _ffmpegPath;
 
-        public AzureOpenAIService(ILogger<AzureOpenAIService> logger, IConfiguration configuration, IHttpContextAccessor httpContextAccessor)
+        public AzureOpenAIService(ILogger<AzureOpenAIService> logger, IConfiguration configuration)
         {
             _logger = logger;
             _configuration = configuration;
-            _httpContextAccessor = httpContextAccessor;
 
             // Initialize Speech-to-Text client
             var sttEndpoint = _configuration["AzureOpenAI:Endpoint"]
@@ -55,18 +55,15 @@ namespace Quintessentia.Services
                 ?? throw new InvalidOperationException("Text-to-Speech deployment name not configured");
             _ttsClient = new AzureOpenAIClient(new Uri(ttsEndpoint), new AzureKeyCredential(ttsKey));
 
+            _ffprobePath = _configuration["ExternalTools:FFprobePath"] ?? "ffprobe";
+            _ffmpegPath = _configuration["ExternalTools:FFmpegPath"] ?? "ffmpeg";
+
             _logger.LogInformation("AzureOpenAIService initialized with deployments - STT: {STT}, GPT: {GPT}, TTS: {TTS}",
                 _sttDeployment, _gptDeployment, _ttsDeployment);
         }
 
-        private Models.AzureOpenAISettings? GetCustomSettings()
+        private (AzureOpenAIClient client, string deployment) GetSTTClientAndDeployment(Models.AzureOpenAISettings? customSettings = null)
         {
-            return _httpContextAccessor.HttpContext?.Items["AzureOpenAISettings"] as Models.AzureOpenAISettings;
-        }
-
-        private (AzureOpenAIClient client, string deployment) GetSTTClientAndDeployment()
-        {
-            var customSettings = GetCustomSettings();
             if (customSettings != null && (customSettings.Endpoint != null || customSettings.Key != null || customSettings.WhisperDeployment != null))
             {
                 var endpoint = customSettings.Endpoint ?? _configuration["AzureOpenAI:Endpoint"]!;
@@ -82,9 +79,8 @@ namespace Quintessentia.Services
             return (_sttClient, _sttDeployment);
         }
 
-        private (AzureOpenAIClient client, string deployment) GetGPTClientAndDeployment()
+        private (AzureOpenAIClient client, string deployment) GetGPTClientAndDeployment(Models.AzureOpenAISettings? customSettings = null)
         {
-            var customSettings = GetCustomSettings();
             if (customSettings != null && (customSettings.Endpoint != null || customSettings.Key != null || customSettings.GptDeployment != null))
             {
                 var endpoint = customSettings.Endpoint ?? _configuration["AzureOpenAI:Endpoint"]!;
@@ -100,9 +96,8 @@ namespace Quintessentia.Services
             return (_gptClient, _gptDeployment);
         }
 
-        private (AzureOpenAIClient client, string deployment) GetTTSClientAndDeployment()
+        private (AzureOpenAIClient client, string deployment) GetTTSClientAndDeployment(Models.AzureOpenAISettings? customSettings = null)
         {
-            var customSettings = GetCustomSettings();
             if (customSettings != null && (customSettings.Endpoint != null || customSettings.Key != null || customSettings.TtsDeployment != null))
             {
                 var endpoint = customSettings.Endpoint ?? _configuration["AzureOpenAI:Endpoint"]!;
@@ -118,7 +113,7 @@ namespace Quintessentia.Services
             return (_ttsClient, _ttsDeployment);
         }
 
-        public async Task<string> TranscribeAudioAsync(string audioFilePath, CancellationToken cancellationToken = default)
+        public async Task<string> TranscribeAudioAsync(string audioFilePath, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             try
             {
@@ -140,11 +135,11 @@ namespace Quintessentia.Services
                 if (fileSize > AudioProcessingConstants.MaxAudioFileSizeBytes)
                 {
                     _logger.LogWarning("File size ({Size} bytes) exceeds limit ({Limit} bytes). Will process in chunks.", fileSize, AudioProcessingConstants.MaxAudioFileSizeBytes);
-                    return await TranscribeAudioInChunksAsync(audioFilePath, cancellationToken);
+                    return await TranscribeAudioInChunksAsync(audioFilePath, settings, cancellationToken);
                 }
 
                 // Process single file
-                return await TranscribeSingleAudioFileAsync(audioFilePath, cancellationToken);
+                return await TranscribeSingleAudioFileAsync(audioFilePath, settings, cancellationToken);
             }
             catch (FileNotFoundException ex)
             {
@@ -163,9 +158,9 @@ namespace Quintessentia.Services
             }
         }
 
-        private async Task<string> TranscribeSingleAudioFileAsync(string audioFilePath, CancellationToken cancellationToken = default)
+        private async Task<string> TranscribeSingleAudioFileAsync(string audioFilePath, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
-            var (client, deployment) = GetSTTClientAndDeployment();
+            var (client, deployment) = GetSTTClientAndDeployment(settings);
             var audioClient = client.GetAudioClient(deployment);
 
             using var audioStream = File.OpenRead(audioFilePath);
@@ -183,7 +178,7 @@ namespace Quintessentia.Services
             return transcript;
         }
 
-        private async Task<string> TranscribeAudioInChunksAsync(string audioFilePath, CancellationToken cancellationToken = default)
+        private async Task<string> TranscribeAudioInChunksAsync(string audioFilePath, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             var tempChunkDirectory = Path.Combine(Path.GetTempPath(), $"audio_chunks_{Guid.NewGuid()}");
             Directory.CreateDirectory(tempChunkDirectory);
@@ -228,7 +223,7 @@ namespace Quintessentia.Services
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             _logger.LogInformation("Transcribing chunk {Current}/{Total}...", index + 1, chunkFiles.Count);
-                            var chunkTranscript = await TranscribeSingleAudioFileAsync(chunkFiles[index], cancellationToken);
+                            var chunkTranscript = await TranscribeSingleAudioFileAsync(chunkFiles[index], settings, cancellationToken);
                             transcripts[index] = chunkTranscript;
                         }
                         finally
@@ -266,11 +261,23 @@ namespace Quintessentia.Services
             }
         }
 
+        private static void ValidateFilePath(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("File path cannot be null or empty.", nameof(filePath));
+
+            var fileName = Path.GetFileName(filePath);
+            if (fileName.IndexOfAny(new[] { '&', '|', ';', '$', '`', '!', '<', '>', '"', '\'' }) >= 0)
+                throw new ArgumentException($"File path contains invalid characters: {fileName}", nameof(filePath));
+        }
+
         private async Task<double> GetAudioDurationAsync(string audioFilePath)
         {
+            ValidateFilePath(audioFilePath);
+
             var startInfo = new ProcessStartInfo
             {
-                FileName = "ffprobe",
+                FileName = _ffprobePath,
                 Arguments = $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{audioFilePath}\"",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -303,6 +310,8 @@ namespace Quintessentia.Services
 
         private async Task<List<string>> SplitAudioIntoChunksAsync(string audioFilePath, string outputDirectory, int chunkDurationSeconds)
         {
+            ValidateFilePath(audioFilePath);
+
             var chunkFiles = new List<string>();
             var duration = await GetAudioDurationAsync(audioFilePath);
             var chunkCount = (int)Math.Ceiling(duration / chunkDurationSeconds);
@@ -311,14 +320,15 @@ namespace Quintessentia.Services
             {
                 var startTime = i * chunkDurationSeconds;
                 var chunkFile = Path.Combine(outputDirectory, $"chunk_{i:D3}.mp3");
-                
+                ValidateFilePath(chunkFile);
+
                 // Use FFmpeg to extract chunk with slight overlap
                 var actualStart = Math.Max(0, startTime - (i > 0 ? AudioProcessingConstants.ChunkOverlapSeconds : 0));
                 var chunkDuration = chunkDurationSeconds + (i > 0 ? AudioProcessingConstants.ChunkOverlapSeconds : 0);
 
                 var startInfo = new ProcessStartInfo
                 {
-                    FileName = "ffmpeg",
+                    FileName = _ffmpegPath,
                     Arguments = $"-i \"{audioFilePath}\" -ss {actualStart} -t {chunkDuration} -acodec copy \"{chunkFile}\" -y",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -350,7 +360,7 @@ namespace Quintessentia.Services
             return chunkFiles;
         }
 
-        public async Task<string> SummarizeTranscriptAsync(string transcript, CancellationToken cancellationToken = default)
+        public async Task<string> SummarizeTranscriptAsync(string transcript, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             try
             {
@@ -358,7 +368,7 @@ namespace Quintessentia.Services
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var (client, deployment) = GetGPTClientAndDeployment();
+                var (client, deployment) = GetGPTClientAndDeployment(settings);
                 var chatClient = client.GetChatClient(deployment);
 
                 // Comprehensive prompt designed to produce a 5-minute summary
@@ -398,7 +408,7 @@ Provide your summary below:";
 
                 var chatOptions = new ChatCompletionOptions
                 {
-                    Temperature = 1.0f, // Lower temperature for more focused, consistent output
+                    Temperature = 1.0f, // Default temperature for balanced output
                 };
 
 
@@ -452,7 +462,7 @@ Provide the compressed version:";
             return compressedSummary;
         }
 
-        public async Task<string> GenerateSpeechAsync(string text, string outputFilePath, CancellationToken cancellationToken = default)
+        public async Task<string> GenerateSpeechAsync(string text, string outputFilePath, Models.AzureOpenAISettings? settings = null, CancellationToken cancellationToken = default)
         {
             try
             {
@@ -460,18 +470,15 @@ Provide the compressed version:";
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var (client, deployment) = GetTTSClientAndDeployment();
+                var (client, deployment) = GetTTSClientAndDeployment(settings);
                 var audioClient = client.GetAudioClient(deployment);
 
-                // Get TTS configuration settings with override support
-                var customSettings = GetCustomSettings();
-                
                 // Speed ratio: check custom settings, then configuration, then default to 1.0
-                var speedRatio = customSettings?.TtsSpeedRatio 
+                var speedRatio = settings?.TtsSpeedRatio 
                     ?? float.Parse(_configuration["AzureOpenAI:TextToSpeech:SpeedRatio"] ?? "1.0");
                 
                 // Response format: check custom settings, then configuration, then default to mp3
-                var responseFormatString = customSettings?.TtsResponseFormat 
+                var responseFormatString = settings?.TtsResponseFormat 
                     ?? _configuration["AzureOpenAI:TextToSpeech:ResponseFormat"] ?? "mp3";
                 
                 var responseFormat = responseFormatString.ToLowerInvariant() switch

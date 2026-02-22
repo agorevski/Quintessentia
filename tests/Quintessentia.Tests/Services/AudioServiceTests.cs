@@ -217,11 +217,11 @@ namespace Quintessentia.Tests.Services
                     File.WriteAllText(localPath, "fake audio data");
                 })
                 .Returns(Task.CompletedTask);
-            _azureOpenAIServiceMock.Setup(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            _azureOpenAIServiceMock.Setup(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(transcript);
-            _azureOpenAIServiceMock.Setup(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            _azureOpenAIServiceMock.Setup(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(summary);
-            _azureOpenAIServiceMock.Setup(a => a.GenerateSpeechAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            _azureOpenAIServiceMock.Setup(a => a.GenerateSpeechAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(string.Empty);
             _storageServiceMock.Setup(s => s.UploadStreamAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(string.Empty);
@@ -235,9 +235,9 @@ namespace Quintessentia.Tests.Services
 
             // Assert
             result.Should().NotBeNullOrEmpty();
-            _azureOpenAIServiceMock.Verify(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
-            _azureOpenAIServiceMock.Verify(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
-            _azureOpenAIServiceMock.Verify(a => a.GenerateSpeechAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+            _azureOpenAIServiceMock.Verify(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()), Times.Once);
+            _azureOpenAIServiceMock.Verify(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()), Times.Once);
+            _azureOpenAIServiceMock.Verify(a => a.GenerateSpeechAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()), Times.Once);
             _metadataServiceMock.Verify(m => m.SaveSummaryMetadataAsync(It.IsAny<string>(), It.IsAny<AudioSummary>(), It.IsAny<CancellationToken>()), Times.Once);
         }
         #endregion
@@ -258,8 +258,8 @@ namespace Quintessentia.Tests.Services
             // Assert
             result.Should().NotBeNullOrEmpty();
             _storageServiceMock.Verify(s => s.DownloadToFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
-            _azureOpenAIServiceMock.Verify(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-            _azureOpenAIServiceMock.Verify(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            _azureOpenAIServiceMock.Verify(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()), Times.Never);
+            _azureOpenAIServiceMock.Verify(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()), Times.Never);
         }
         #endregion
 
@@ -280,11 +280,11 @@ namespace Quintessentia.Tests.Services
                     File.WriteAllText(localPath, "fake audio data");
                 })
                 .Returns(Task.CompletedTask);
-            _azureOpenAIServiceMock.Setup(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            _azureOpenAIServiceMock.Setup(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(transcript);
-            _azureOpenAIServiceMock.Setup(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            _azureOpenAIServiceMock.Setup(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(summary);
-            _azureOpenAIServiceMock.Setup(a => a.GenerateSpeechAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            _azureOpenAIServiceMock.Setup(a => a.GenerateSpeechAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(string.Empty);
             _storageServiceMock.Setup(s => s.UploadStreamAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(string.Empty);
@@ -294,7 +294,7 @@ namespace Quintessentia.Tests.Services
                 .Returns(Task.CompletedTask);
 
             // Act
-            await _audioService.ProcessAndSummarizeEpisodeAsync(episodeId, status => progressUpdates.Add(status), CancellationToken.None);
+            await _audioService.ProcessAndSummarizeEpisodeAsync(episodeId, status => progressUpdates.Add(status), null, CancellationToken.None);
 
             // Assert
             progressUpdates.Should().NotBeEmpty();
@@ -318,7 +318,7 @@ namespace Quintessentia.Tests.Services
                     File.WriteAllText(localPath, "fake audio data");
                 })
                 .Returns(Task.CompletedTask);
-            _azureOpenAIServiceMock.Setup(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            _azureOpenAIServiceMock.Setup(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new Exception("API Error"));
 
             // Act & Assert
