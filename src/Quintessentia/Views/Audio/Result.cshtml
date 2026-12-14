@@ -1,130 +1,124 @@
-@model Quintessentia.Models.AudioProcessResult
+@model AudioProcessResult
 
 @{
-    ViewData["Title"] = "Processing Result";
+    var hasEpisode = !string.IsNullOrWhiteSpace(Model.EpisodeId);
+    var audioUrl = hasEpisode && !string.IsNullOrWhiteSpace(Model.SummaryAudioPath)
+        ? Url.Action("DownloadSummary", "Audio", new { episodeId = Model.EpisodeId })
+        : null;
+    var hasAudio = audioUrl != null;
+    var hasText = !string.IsNullOrWhiteSpace(Model.SummaryText);
+    var hasSummary = hasAudio || hasText;
+    var showResult = Model.Success && (hasEpisode || hasText);
+    ViewData["Title"] = !showResult ? "Result unavailable" : hasSummary ? "Episode summary" : "Episode download";
 }
 
-<div class="container">
-    <div class="row justify-content-center align-items-center min-vh-100">
-        <div class="col-md-8 col-lg-6">
-            <div class="card shadow-lg border-0">
-                <div class="card-body p-5">
-                    @if (Model.Success)
-                    {
-                        <div class="text-center mb-4" style="animation: fadeInUp 0.6s ease-out;">
-                            <i class="bi bi-check-circle-fill text-success" style="font-size: 4rem; animation: checkmark 0.6s ease-out, pulse 2s ease-in-out infinite 0.6s;"></i>
-                            <h2 class="mt-3 fw-bold" style="animation: fadeInUp 0.6s ease-out 0.2s both;">Success!</h2>
-                        </div>
-
-                        <div class="alert alert-success" role="alert">
-                            <i class="bi bi-info-circle-fill"></i> @Model.Message
-                        </div>
-
-                        <div class="card bg-light mb-4">
-                            <div class="card-body">
-                                <h5 class="card-title"><i class="bi bi-file-earmark-music"></i> Episode Details</h5>
-                                <p class="card-text mb-2">
-                                    <strong>Episode ID:</strong> @Model.EpisodeId
-                                </p>
-                                <p class="card-text mb-0">
-                                    <strong>Status:</strong> 
-                                    @if (Model.WasCached)
-                                    {
-                                        <span class="badge bg-info">
-                                            <i class="bi bi-lightning-fill"></i> Retrieved from cache
-                                        </span>
-                                    }
-                                    else
-                                    {
-                                        <span class="badge bg-success">
-                                            <i class="bi bi-download"></i> Newly downloaded
-                                        </span>
-                                    }
-                                </p>
-                            </div>
-                        </div>
-
-                        @if (!string.IsNullOrEmpty(Model.SummaryAudioPath))
-                        {
-                            <div class="card bg-primary bg-gradient text-white mb-4">
-                                <div class="card-body">
-                                    <h5 class="card-title"><i class="bi bi-stars"></i> AI-Generated Summary</h5>
-                                    
-                                    @if (Model.ProcessingDuration.HasValue)
-                                    {
-                                        <p class="card-text mb-2">
-                                            <strong>Processing Time:</strong> @Model.ProcessingDuration.Value.ToString(@"mm\:ss")
-                                        </p>
-                                    }
-                                    
-                                    @if (Model.SummaryWasCached)
-                                    {
-                                        <p class="card-text mb-2">
-                                            <span class="badge bg-light text-primary">
-                                                <i class="bi bi-lightning-fill"></i> Retrieved from cache
-                                            </span>
-                                        </p>
-                                    }
-                                    
-                                    @if (Model.TranscriptWordCount.HasValue && Model.SummaryWordCount.HasValue)
-                                    {
-                                        <p class="card-text mb-2">
-                                            <strong>Compression:</strong> 
-                                            @Model.TranscriptWordCount.Value words → @Model.SummaryWordCount.Value words
-                                            (@Math.Round((double)Model.SummaryWordCount.Value / Model.TranscriptWordCount.Value * 100, 1)%)
-                                        </p>
-                                        <p class="card-text mb-0">
-                                            <strong>Estimated Duration:</strong> ~@Math.Round((double)Model.SummaryWordCount.Value / 150.0, 1) minutes
-                                        </p>
-                                    }
-                                </div>
-                            </div>
-
-                            @if (!string.IsNullOrEmpty(Model.SummaryText))
-                            {
-                                <div class="card mb-4">
-                                    <div class="card-body">
-                                        <h5 class="card-title"><i class="bi bi-file-text"></i> Summary Text</h5>
-                                        <div class="summary-text" style="max-height: 300px; overflow-y: auto; white-space: pre-line;">
-                                            @Model.SummaryText
-                                        </div>
-                                    </div>
-                                </div>
-                            }
-                        }
-
-                        <div class="d-grid gap-2">
-                            @if (!string.IsNullOrEmpty(Model.SummaryAudioPath))
-                            {
-                                <a asp-controller="Audio" asp-action="DownloadSummary" asp-route-episodeId="@Model.EpisodeId" 
-                                   class="btn btn-primary btn-lg">
-                                    <i class="bi bi-download"></i> Download Summary (5-min)
-                                </a>
-                            }
-                            <a asp-controller="Home" asp-action="Index" class="btn btn-outline-secondary btn-lg">
-                                <i class="bi bi-arrow-left"></i> Process Another Episode
-                            </a>
-                        </div>
-                    }
-                    else
-                    {
-                        <div class="text-center mb-4" style="animation: fadeInUp 0.6s ease-out;">
-                            <i class="bi bi-exclamation-triangle-fill text-warning" style="font-size: 4rem; animation: pulse 2s ease-in-out infinite;"></i>
-                            <h2 class="mt-3 fw-bold" style="animation: fadeInUp 0.6s ease-out 0.2s both;">Error</h2>
-                        </div>
-
-                        <div class="alert alert-danger" role="alert">
-                            <i class="bi bi-exclamation-circle-fill"></i> @Model.Message
-                        </div>
-
-                        <div class="d-grid">
-                            <a asp-controller="Home" asp-action="Index" class="btn btn-primary btn-lg">
-                                <i class="bi bi-arrow-left"></i> Try Again
-                            </a>
-                        </div>
-                    }
-                </div>
-            </div>
+<div class="page-shell">
+    @if (!showResult)
+    {
+        <div class="surface">
+            <h1 class="h2">We couldn’t load your result</h1>
+            <p role="alert">@(Model.Success || string.IsNullOrWhiteSpace(Model.Message)
+                ? "Check the episode link and try again."
+                : Model.Message)</p>
+            <a class="btn btn-primary" asp-controller="Home" asp-action="Index">Try again</a>
         </div>
-    </div>
+    }
+    else
+    {
+        <div class="surface">
+            @if (hasSummary)
+            {
+                <p class="eyebrow mb-1">AI-generated summary</p>
+            }
+            <h1 class="mb-3">@(hasAudio ? "Your summary is ready" : hasText ? "Your written summary is ready" : "Your episode is ready")</h1>
+
+            @if (hasAudio)
+            {
+                <audio id="summary-player" class="d-block w-100" controls preload="metadata"
+                       src="@audioUrl" aria-label="Episode summary">
+                    Your browser doesn’t support inline playback. Download the summary below.
+                </audio>
+                <p id="playback-status" class="notice" role="status"></p>
+            }
+            else if (hasText)
+            {
+                <p>Audio is unavailable. You can still read the summary below.</p>
+            }
+            else
+            {
+                <p>No summary is available. To create one, enter the episode’s MP3 link on the home page.</p>
+            }
+
+            @if (hasEpisode)
+            {
+                <div class="d-grid d-sm-flex flex-wrap gap-2 mt-3">
+                    @if (hasAudio)
+                    {
+                        <a class="btn btn-primary" href="@audioUrl" download>Download summary (MP3)</a>
+                    }
+                    <a class="btn btn-outline-secondary" asp-controller="Audio" asp-action="Download"
+                       asp-route-episodeId="@Model.EpisodeId" download>Download original (MP3)</a>
+                </div>
+            }
+
+            @if (hasAudio && !hasText)
+            {
+                <p class="notice">The written summary is unavailable.</p>
+            }
+
+            @if (hasText)
+            {
+                <section class="border-top mt-4 pt-4" aria-labelledby="summary-heading">
+                    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+                        <div>
+                            <h2 id="summary-heading" class="h4 mb-0">Written summary</h2>
+                            @if (Model.SummaryWordCount is > 0)
+                            {
+                                <p class="small mb-0 mt-1">
+                                    @Model.SummaryWordCount.Value.ToString("N0") @(Model.SummaryWordCount == 1 ? "word" : "words")
+                                    @if (Model.TranscriptWordCount > Model.SummaryWordCount)
+                                    {
+                                        <span>from a @Model.TranscriptWordCount.Value.ToString("N0")-word transcript</span>
+                                    }
+                                </p>
+                            }
+                        </div>
+                        <button class="btn btn-outline-secondary" id="copy-summary" type="button" hidden>
+                            Copy summary
+                        </button>
+                    </div>
+                    <p id="copy-status" class="notice" role="status"></p>
+                    <div class="summary-text mt-3" id="summary-text" dir="auto">@Model.SummaryText</div>
+                </section>
+            }
+            @if (hasEpisode)
+            {
+                <details class="border-top mt-4 pt-3 small">
+                    <summary>Episode details</summary>
+                    <div class="mt-2">Episode ID: <code>@Model.EpisodeId</code></div>
+                    @if (Model.ProcessingDuration is TimeSpan duration)
+                    {
+                        <div>Processing time: @duration.ToString(@"hh\:mm\:ss")</div>
+                    }
+                    @if (Model.SummaryWasCached && Model.ProcessingDuration.HasValue)
+                    {
+                        <div>Used a saved summary.</div>
+                    }
+                </details>
+            }
+        </div>
+
+        <div class="text-center mt-4">
+            <a class="btn btn-primary" asp-controller="Home" asp-action="Index">
+                @(hasSummary ? "Summarize another episode" : "Create a summary")
+            </a>
+        </div>
+    }
 </div>
+
+@section Scripts {
+    @if (showResult && hasSummary)
+    {
+        <script src="~/js/result.js" asp-append-version="true"></script>
+    }
+}

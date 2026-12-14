@@ -45,11 +45,15 @@ namespace Quintessentia.Services
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Generate cache key from URL if it's a URL, otherwise use as-is
             var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
+            var wasCached = await _metadataService.EpisodeExistsAsync(cacheKey, cancellationToken);
+            return await FetchEpisodeAsync(episodeId, cacheKey, wasCached, cancellationToken);
+        }
 
-            // Check if episode exists in blob storage
-            if (await _metadataService.EpisodeExistsAsync(cacheKey, cancellationToken))
+        private async Task<string> FetchEpisodeAsync(string episodeId, string cacheKey, bool wasCached, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (wasCached)
             {
                 _logger.LogInformation("Episode found in cache: {CacheKey}", cacheKey);
 
@@ -61,7 +65,12 @@ namespace Quintessentia.Services
                 return tempPath;
             }
 
-            // Download the episode - episodeId is the URL here
+            if (!Uri.TryCreate(episodeId, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new FileNotFoundException("The episode is not cached and no source URL is available.");
+            }
+
             _logger.LogInformation("Episode not in cache, downloading from URL...");
             return await DownloadEpisodeAsync(episodeId, cacheKey, cancellationToken);
         }
@@ -117,7 +126,10 @@ namespace Quintessentia.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error downloading episode from URL");
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogError(ex, "Error downloading episode from URL");
+                }
 
                 // Clean up temp file on error
                 if (File.Exists(tempPath))
@@ -131,100 +143,103 @@ namespace Quintessentia.Services
 
         private async Task DownloadMp3FileAsync(string url, string filePath, CancellationToken cancellationToken = default)
         {
-            try
+            using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            response.EnsureSuccessStatusCode();
+
+            // Signed links and binary downloads need not use an audio MIME type or .mp3 extension.
+            var contentType = response.Content.Headers.ContentType?.MediaType;
+            if (string.Equals(contentType, "text/html", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(contentType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
             {
-                _logger.LogInformation("Downloading MP3 from URL: {Url}", url);
-
-                // Download the file with streaming to handle large files efficiently
-                using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                response.EnsureSuccessStatusCode();
-
-                // Verify content type is audio
-                var contentType = response.Content.Headers.ContentType?.MediaType;
-                if (contentType != null && !contentType.StartsWith("audio/"))
-                {
-                    _logger.LogWarning("Content type is {ContentType}, expected audio/*", contentType);
-                }
-
-                // Stream the content to file
-                using var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-                using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-                await contentStream.CopyToAsync(fileStream, cancellationToken);
-
-                _logger.LogInformation("Successfully downloaded {Bytes} bytes to {FilePath}",
-                    new FileInfo(filePath).Length, filePath);
+                throw new InvalidDataException("The audio URL returned a web page.");
             }
-            catch (Exception ex)
+
+            using var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
+            await contentStream.CopyToAsync(fileStream, cancellationToken);
+            if (fileStream.Length == 0)
             {
-                _logger.LogError(ex, "Error downloading MP3 file from URL: {Url}", url);
-
-                // Clean up partial download if it exists
-                if (File.Exists(filePath))
-                {
-                    try { File.Delete(filePath); } catch { }
-                }
-                throw;
+                throw new InvalidDataException("The audio response was empty.");
             }
+
+            _logger.LogInformation("Successfully downloaded {Bytes} bytes", fileStream.Length);
         }
 
-        public async Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, CancellationToken cancellationToken = default)
+        public async Task<AudioProcessResult> ProcessAndSummarizeEpisodeAsync(
+            string episodeId, Func<ProcessingStatus, Task>? progressCallback = null, CancellationToken cancellationToken = default)
         {
-            return await ProcessAndSummarizeEpisodeAsync(episodeId, null, cancellationToken);
-        }
-
-        public async Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, Action<ProcessingStatus>? progressCallback, CancellationToken cancellationToken = default)
-        {
+            cancellationToken.ThrowIfCancellationRequested();
             var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
 
+            async Task ReportAsync(ProcessingStatus status)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (progressCallback != null)
+                {
+                    await progressCallback(status);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+
+            _logger.LogInformation(
+                "Starting AI processing pipeline for episode: {CacheKey}",
+                cacheKey);
+
+            var summaryWasCached = await _metadataService.SummaryExistsAsync(cacheKey, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (summaryWasCached)
+            {
+                _logger.LogInformation("Summary found in cache: {CacheKey}", cacheKey);
+                return new AudioProcessResult
+                {
+                    Success = true,
+                    EpisodeId = cacheKey,
+                    Message = "Summary retrieved from cache",
+                    FilePath = "cached",
+                    WasCached = true,
+                    SummaryWasCached = true,
+                    SummaryAudioPath = "available"
+                };
+            }
+
+            var wasCached = await _metadataService.EpisodeExistsAsync(cacheKey, cancellationToken);
+            await ReportAsync(new ProcessingStatus
+            {
+                Stage = "downloading",
+                Message = wasCached ? "Retrieving episode from cache..." : "Downloading episode...",
+                Progress = 10,
+                EpisodeId = cacheKey,
+                WasCached = wasCached
+            });
+
+            var episodePath = await FetchEpisodeAsync(episodeId, cacheKey, wasCached, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(episodePath))
+            {
+                throw new FileNotFoundException("Episode file not found.");
+            }
+            if (new FileInfo(episodePath).Length == 0)
+            {
+                throw new InvalidDataException("The cached episode was empty.");
+            }
+
+            await ReportAsync(new ProcessingStatus
+            {
+                Stage = "downloaded",
+                Message = wasCached ? "Episode retrieved from cache" : "Episode downloaded",
+                Progress = 20,
+                EpisodeId = cacheKey,
+                WasCached = wasCached
+            });
+
             try
             {
-                _logger.LogInformation("Starting full AI processing pipeline for episode: {CacheKey}", cacheKey);
-
-                cancellationToken.ThrowIfCancellationRequested();
-
-                // Check if summary already exists in blob storage
-                if (await _metadataService.SummaryExistsAsync(cacheKey, cancellationToken))
-                {
-                    _logger.LogInformation("Summary found in cache: {CacheKey}", cacheKey);
-
-                    // Download summary to temp location
-                    var summaryContainer = _storageConfiguration.GetContainerName("Summaries");
-                    var tempSummaryPath = GetTempFilePath(cacheKey, "_summary.mp3");
-                    await _storageService.DownloadToFileAsync(
-                        summaryContainer,
-                        $"{cacheKey}_summary.mp3",
-                        tempSummaryPath,
-                        cancellationToken);
-
-                    progressCallback?.Invoke(new ProcessingStatus
-                    {
-                        Stage = "complete",
-                        Message = "Summary retrieved from cache",
-                        Progress = 100,
-                        IsComplete = true,
-                        EpisodeId = cacheKey,
-                        SummaryAudioPath = tempSummaryPath
-                    });
-
-                    return tempSummaryPath;
-                }
-
-                // Get the episode file (download from blob to temp if needed)
-                var episodePath = await GetOrDownloadEpisodeAsync(episodeId, cancellationToken);
-
-                if (!File.Exists(episodePath))
-                {
-                    throw new FileNotFoundException($"Episode file not found: {episodePath}");
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-
                 // Step 1: Transcribe audio to text
                 _logger.LogInformation("Step 1/3: Transcribing audio to text...");
-                progressCallback?.Invoke(new ProcessingStatus
+                await ReportAsync(new ProcessingStatus
                 {
                     Stage = "transcribing",
-                    Message = "Transcribing audio to text using Azure Whisper...",
+                    Message = "Transcribing audio...",
                     Progress = 25,
                     EpisodeId = cacheKey
                 });
@@ -241,8 +256,8 @@ namespace Quintessentia.Services
                     await _storageService.UploadStreamAsync(transcriptsContainer, transcriptBlobName, transcriptStream, cancellationToken);
                 }
 
-                var transcriptWordCount = transcript.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                progressCallback?.Invoke(new ProcessingStatus
+                var transcriptWordCount = transcript.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+                await ReportAsync(new ProcessingStatus
                 {
                     Stage = "transcribed",
                     Message = $"Transcription complete ({transcriptWordCount:N0} words)",
@@ -253,10 +268,10 @@ namespace Quintessentia.Services
 
                 // Step 2: Summarize transcript with GPT
                 _logger.LogInformation("Step 2/3: Summarizing transcript with GPT...");
-                progressCallback?.Invoke(new ProcessingStatus
+                await ReportAsync(new ProcessingStatus
                 {
                     Stage = "summarizing",
-                    Message = "Summarizing transcript with GPT-5...",
+                    Message = "Writing the summary...",
                     Progress = 50,
                     EpisodeId = cacheKey,
                     TranscriptWordCount = transcriptWordCount
@@ -273,8 +288,8 @@ namespace Quintessentia.Services
                     await _storageService.UploadStreamAsync(transcriptsContainer, summaryTextBlobName, summaryTextStream, cancellationToken);
                 }
 
-                var summaryWordCount = summary.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                progressCallback?.Invoke(new ProcessingStatus
+                var summaryWordCount = summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+                await ReportAsync(new ProcessingStatus
                 {
                     Stage = "summarized",
                     Message = $"Summary complete ({summaryWordCount:N0} words)",
@@ -287,15 +302,14 @@ namespace Quintessentia.Services
 
                 // Step 3: Generate speech from summary
                 _logger.LogInformation("Step 3/3: Generating speech from summary...");
-                progressCallback?.Invoke(new ProcessingStatus
+                await ReportAsync(new ProcessingStatus
                 {
                     Stage = "generating-speech",
-                    Message = "Generating speech from summary using GPT-4o-mini-tts...",
+                    Message = "Creating the audio summary...",
                     Progress = 80,
                     EpisodeId = cacheKey,
                     TranscriptWordCount = transcriptWordCount,
-                    SummaryWordCount = summaryWordCount,
-                    SummaryText = summary
+                    SummaryWordCount = summaryWordCount
                 });
 
                 // Generate speech to temp file
@@ -323,37 +337,25 @@ namespace Quintessentia.Services
 
                 await _metadataService.SaveSummaryMetadataAsync(cacheKey, audioSummary, cancellationToken);
 
-                _logger.LogInformation("Full AI processing pipeline completed successfully. Summary audio at: {SummaryAudioPath}", tempSummaryAudioPath);
+                cancellationToken.ThrowIfCancellationRequested();
+                _logger.LogInformation("Full AI processing pipeline completed successfully for episode: {CacheKey}", cacheKey);
 
-                progressCallback?.Invoke(new ProcessingStatus
+                return new AudioProcessResult
                 {
-                    Stage = "complete",
-                    Message = "Processing complete!",
-                    Progress = 100,
-                    IsComplete = true,
+                    Success = true,
+                    Message = "Episode processed and summarized successfully",
                     EpisodeId = cacheKey,
+                    FilePath = "cached",
+                    WasCached = wasCached,
                     TranscriptWordCount = transcriptWordCount,
                     SummaryWordCount = summaryWordCount,
                     SummaryText = summary,
-                    SummaryAudioPath = tempSummaryAudioPath
-                });
-
-                return tempSummaryAudioPath;
+                    SummaryAudioPath = "available"
+                };
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error in AI processing pipeline for episode: {CacheKey}", cacheKey);
-
-                progressCallback?.Invoke(new ProcessingStatus
-                {
-                    Stage = "error",
-                    Message = "Processing failed",
-                    Progress = 0,
-                    IsError = true,
-                    ErrorMessage = ex.Message,
-                    EpisodeId = cacheKey
-                });
-
                 throw;
             }
         }

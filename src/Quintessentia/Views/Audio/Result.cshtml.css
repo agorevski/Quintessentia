@@ -1,0 +1,18 @@
+.summary-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+  font-size: clamp(1rem, 2.5vw, 1.1rem);
+}
+
+.notice, .small {
+  color: var(--muted);
+}
+
+.notice {
+  margin: 0;
+}
+
+.notice:not(:empty) {
+  margin-top: .75rem;
+}

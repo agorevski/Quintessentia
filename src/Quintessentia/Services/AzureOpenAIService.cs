@@ -6,6 +6,7 @@ using System.ClientModel;
 using System.Diagnostics;
 using System.Text;
 using Quintessentia.Services.Contracts;
+using Microsoft.Extensions.Logging;
 
 namespace Quintessentia.Services
 {
@@ -20,7 +21,7 @@ namespace Quintessentia.Services
         private readonly string _sttDeployment;
         private readonly string _gptDeployment;
         private readonly string _ttsDeployment;
-        
+
         // Azure OpenAI Whisper API has a 25MB file size limit - use smaller files to get all of the results faster
         private const long MAX_AUDIO_FILE_SIZE = 5 * 1024 * 1024; // 5MB to leave buffer
         private const int CHUNK_OVERLAP_SECONDS = 1; // Overlap to avoid losing words at boundaries
@@ -34,31 +35,32 @@ namespace Quintessentia.Services
             // Initialize Speech-to-Text client
             var sttEndpoint = _configuration["AzureOpenAI:Endpoint"]
                 ?? throw new InvalidOperationException("Speech-to-Text endpoint not configured");
-            var sttKey = _configuration["AzureOpenAI:Key"] 
+            var sttKey = _configuration["AzureOpenAI:Key"]
                 ?? throw new InvalidOperationException("Speech-to-Text key not configured");
-            _sttDeployment = _configuration["AzureOpenAI:SpeechToText:DeploymentName"] 
+            _sttDeployment = _configuration["AzureOpenAI:SpeechToText:DeploymentName"]
                 ?? throw new InvalidOperationException("Speech-to-Text deployment name not configured");
             _sttClient = new AzureOpenAIClient(new Uri(sttEndpoint), new AzureKeyCredential(sttKey));
 
             // Initialize GPT client
-            var gptEndpoint = _configuration["AzureOpenAI:Endpoint"] 
+            var gptEndpoint = _configuration["AzureOpenAI:Endpoint"]
                 ?? throw new InvalidOperationException("GPT endpoint not configured");
-            var gptKey = _configuration["AzureOpenAI:Key"] 
+            var gptKey = _configuration["AzureOpenAI:Key"]
                 ?? throw new InvalidOperationException("GPT key not configured");
-            _gptDeployment = _configuration["AzureOpenAI:GPT:DeploymentName"] 
+            _gptDeployment = _configuration["AzureOpenAI:GPT:DeploymentName"]
                 ?? throw new InvalidOperationException("GPT deployment name not configured");
             _gptClient = new AzureOpenAIClient(new Uri(gptEndpoint), new AzureKeyCredential(gptKey));
 
             // Initialize Text-to-Speech client
-            var ttsEndpoint = _configuration["AzureOpenAI:Endpoint"] 
+            var ttsEndpoint = _configuration["AzureOpenAI:Endpoint"]
                 ?? throw new InvalidOperationException("Text-to-Speech endpoint not configured");
-            var ttsKey = _configuration["AzureOpenAI:Key"] 
+            var ttsKey = _configuration["AzureOpenAI:Key"]
                 ?? throw new InvalidOperationException("Text-to-Speech key not configured");
-            _ttsDeployment = _configuration["AzureOpenAI:TextToSpeech:DeploymentName"] 
+            _ttsDeployment = _configuration["AzureOpenAI:TextToSpeech:DeploymentName"]
                 ?? throw new InvalidOperationException("Text-to-Speech deployment name not configured");
             _ttsClient = new AzureOpenAIClient(new Uri(ttsEndpoint), new AzureKeyCredential(ttsKey));
 
-            _logger.LogInformation("AzureOpenAIService initialized with deployments - STT: {STT}, GPT: {GPT}, TTS: {TTS}",
+            _logger.LogInformation(
+                "AzureOpenAIService initialized with deployments: STT: {SttDeployment}, GPT: {GptDeployment}, TTS: {TtsDeployment}",
                 _sttDeployment, _gptDeployment, _ttsDeployment);
         }
 
@@ -75,10 +77,11 @@ namespace Quintessentia.Services
                 var endpoint = customSettings.Endpoint ?? _configuration["AzureOpenAI:Endpoint"]!;
                 var key = customSettings.Key ?? _configuration["AzureOpenAI:Key"]!;
                 var deployment = customSettings.WhisperDeployment ?? _sttDeployment;
-                
-                _logger.LogInformation("Using custom STT settings - Endpoint: {Endpoint}, Deployment: {Deployment}", 
+
+                _logger.LogInformation(
+                    "Using custom STT settings - Endpoint: {Endpoint}, Deployment: {Deployment}",
                     endpoint, deployment);
-                
+
                 var client = new AzureOpenAIClient(new Uri(endpoint), new AzureKeyCredential(key));
                 return (client, deployment);
             }
@@ -93,10 +96,11 @@ namespace Quintessentia.Services
                 var endpoint = customSettings.Endpoint ?? _configuration["AzureOpenAI:Endpoint"]!;
                 var key = customSettings.Key ?? _configuration["AzureOpenAI:Key"]!;
                 var deployment = customSettings.GptDeployment ?? _gptDeployment;
-                
-                _logger.LogInformation("Using custom GPT settings - Endpoint: {Endpoint}, Deployment: {Deployment}", 
+
+                _logger.LogInformation(
+                    "Using custom GPT settings - Endpoint: {Endpoint}, Deployment: {Deployment}",
                     endpoint, deployment);
-                
+
                 var client = new AzureOpenAIClient(new Uri(endpoint), new AzureKeyCredential(key));
                 return (client, deployment);
             }
@@ -111,10 +115,11 @@ namespace Quintessentia.Services
                 var endpoint = customSettings.Endpoint ?? _configuration["AzureOpenAI:Endpoint"]!;
                 var key = customSettings.Key ?? _configuration["AzureOpenAI:Key"]!;
                 var deployment = customSettings.TtsDeployment ?? _ttsDeployment;
-                
-                _logger.LogInformation("Using custom TTS settings - Endpoint: {Endpoint}, Deployment: {Deployment}", 
+
+                _logger.LogInformation(
+                    "Using custom TTS settings - Endpoint: {Endpoint}, Deployment: {Deployment}",
                     endpoint, deployment);
-                
+
                 var client = new AzureOpenAIClient(new Uri(endpoint), new AzureKeyCredential(key));
                 return (client, deployment);
             }
@@ -125,24 +130,33 @@ namespace Quintessentia.Services
         {
             try
             {
-                _logger.LogInformation("Starting transcription for file: {FilePath}", audioFilePath);
+                _logger.LogInformation(
+                    "Starting transcription for file: {AudioFilePath}", 
+                    audioFilePath);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (!File.Exists(audioFilePath))
                 {
+                    _logger.LogError(
+                        "Audio file not found: {AudioFilePath}", 
+                        audioFilePath);
                     throw new FileNotFoundException($"Audio file not found: {audioFilePath}");
                 }
 
                 var fileInfo = new FileInfo(audioFilePath);
                 var fileSize = fileInfo.Length;
 
-                _logger.LogInformation("Audio file size: {Size} bytes ({SizeMB:F2} MB)", fileSize, fileSize / (1024.0 * 1024.0));
+                _logger.LogInformation(
+                    "Audio file size: {FileSize} bytes ({FileSizeMB:F2} MB)", 
+                    fileSize, fileSize / (1024.0 * 1024.0));
 
                 // Check if file exceeds size limit
                 if (fileSize > MAX_AUDIO_FILE_SIZE)
                 {
-                    _logger.LogWarning("File size ({Size} bytes) exceeds limit ({Limit} bytes). Will process in chunks.", fileSize, MAX_AUDIO_FILE_SIZE);
+                    _logger.LogWarning(
+                        "File size ({FileSize} bytes) exceeds limit ({Limit} bytes). Will process in chunks.", 
+                        fileSize, MAX_AUDIO_FILE_SIZE);
                     return await TranscribeAudioInChunksAsync(audioFilePath, cancellationToken);
                 }
 
@@ -151,7 +165,9 @@ namespace Quintessentia.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error transcribing audio file: {FilePath}", audioFilePath);
+                _logger.LogError(
+                    ex, "Error transcribing audio file: {AudioFilePath}", 
+                    audioFilePath);
                 throw;
             }
         }
@@ -168,7 +184,7 @@ namespace Quintessentia.Services
                 Temperature = 0.0f
             };
 
-            var result = await audioClient.TranscribeAudioAsync(audioStream, audioFilePath, transcriptionOptions);
+            var result = await audioClient.TranscribeAudioAsync(audioStream, audioFilePath, transcriptionOptions, cancellationToken);
 
             var transcript = result.Value.Text;
             _logger.LogInformation("Transcription completed. Length: {Length} characters", transcript.Length);
@@ -188,7 +204,7 @@ namespace Quintessentia.Services
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Get audio duration using FFprobe
-                var duration = await GetAudioDurationAsync(audioFilePath);
+                var duration = await GetAudioDurationAsync(audioFilePath, cancellationToken);
                 _logger.LogInformation("Audio duration: {Duration} seconds", duration);
 
                 // Calculate chunk duration based on file size
@@ -203,7 +219,7 @@ namespace Quintessentia.Services
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Split audio into chunks
-                var chunkFiles = await SplitAudioIntoChunksAsync(audioFilePath, tempChunkDirectory, chunkDuration);
+                var chunkFiles = await SplitAudioIntoChunksAsync(audioFilePath, tempChunkDirectory, duration, chunkDuration, cancellationToken);
                 _logger.LogInformation("Created {Count} audio chunks", chunkFiles.Count);
 
 
@@ -212,31 +228,13 @@ namespace Quintessentia.Services
 
                 // Transcribe each chunk
                 var transcripts = new string[chunkFiles.Count];
-                var semaphore = new SemaphoreSlim(10); // Limit to (up to) 10 concurrent transcriptions
-                var tasks = new List<Task>();
-
-                for (int i = 0; i < chunkFiles.Count; i++)
+                var options = new ParallelOptions { MaxDegreeOfParallelism = 10, CancellationToken = cancellationToken };
+                await Parallel.ForEachAsync(Enumerable.Range(0, chunkFiles.Count), options, async (index, token) =>
                 {
-                    var index = i; // Capture index for closure
-                    var task = Task.Run(async () =>
-                    {
-                        await semaphore.WaitAsync(cancellationToken);
-                        try
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            _logger.LogInformation("Transcribing chunk {Current}/{Total}...", index + 1, chunkFiles.Count);
-                            var chunkTranscript = await TranscribeSingleAudioFileAsync(chunkFiles[index], cancellationToken);
-                            transcripts[index] = chunkTranscript;
-                        }
-                        finally
-                        {
-                            semaphore.Release();
-                        }
-                    }, cancellationToken);
-                    tasks.Add(task);
-                }
+                    _logger.LogInformation("Transcribing chunk {Current}/{Total}...", index + 1, chunkFiles.Count);
+                    transcripts[index] = await TranscribeSingleAudioFileAsync(chunkFiles[index], token);
+                });
 
-                await Task.WhenAll(tasks);
                 var combinedTranscript = string.Join(" ", transcripts);
 
                 // Combine transcripts
@@ -263,7 +261,36 @@ namespace Quintessentia.Services
             }
         }
 
-        private async Task<double> GetAudioDurationAsync(string audioFilePath)
+        private static async Task<string> RunAudioToolAsync(ProcessStartInfo startInfo, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException($"Failed to start {startInfo.FileName}");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // Finish writing/closing any chunk files before the directory is removed.
+                if (!process.HasExited) process.Kill();
+                await process.WaitForExitAsync();
+                throw;
+            }
+            finally
+            {
+                await Task.WhenAll(output, error);
+            }
+
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException($"{startInfo.FileName} failed: {await error}");
+
+            return await output;
+        }
+
+        private static async Task<double> GetAudioDurationAsync(string audioFilePath, CancellationToken cancellationToken)
         {
             var startInfo = new ProcessStartInfo
             {
@@ -275,22 +302,8 @@ namespace Quintessentia.Services
                 CreateNoWindow = true
             };
 
-            using var process = Process.Start(startInfo);
-            if (process == null)
-            {
-                throw new InvalidOperationException("Failed to start FFprobe process");
-            }
-
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"FFprobe failed: {error}");
-            }
-
-            if (!double.TryParse(output.Trim(), out var duration))
+            var output = await RunAudioToolAsync(startInfo, cancellationToken);
+            if (!double.TryParse(output.Trim(), System.Globalization.CultureInfo.InvariantCulture, out var duration))
             {
                 throw new InvalidOperationException($"Failed to parse audio duration: {output}");
             }
@@ -298,10 +311,10 @@ namespace Quintessentia.Services
             return duration;
         }
 
-        private async Task<List<string>> SplitAudioIntoChunksAsync(string audioFilePath, string outputDirectory, int chunkDurationSeconds)
+        private async Task<List<string>> SplitAudioIntoChunksAsync(string audioFilePath, string outputDirectory,
+            double duration, int chunkDurationSeconds, CancellationToken cancellationToken)
         {
             var chunkFiles = new List<string>();
-            var duration = await GetAudioDurationAsync(audioFilePath);
             var chunkCount = (int)Math.Ceiling(duration / chunkDurationSeconds);
 
             for (int i = 0; i < chunkCount; i++)
@@ -323,19 +336,7 @@ namespace Quintessentia.Services
                     CreateNoWindow = true
                 };
 
-                using var process = Process.Start(startInfo);
-                if (process == null)
-                {
-                    throw new InvalidOperationException("Failed to start FFmpeg process");
-                }
-
-                var error = await process.StandardError.ReadToEndAsync();
-                await process.WaitForExitAsync();
-
-                if (process.ExitCode != 0)
-                {
-                    throw new InvalidOperationException($"FFmpeg failed to create chunk {i}: {error}");
-                }
+                await RunAudioToolAsync(startInfo, cancellationToken);
 
                 if (File.Exists(chunkFile))
                 {
@@ -401,7 +402,7 @@ Provide your summary below:";
                 // Uncomment for testing
                 //var summary = "Here’s a concise, five-minute distillation of this episode of Better Offline with Ed Zitron, the final part of his series on the AI bubble—focused on why and how it collapses.\r\n\r\nIntroduction\r\nEd argues that today’s AI buildout is unlike past tech booms and is, in his words, the most reckless bet the industry has made. The core claim: there isn’t real demand to justify the hundreds of billions being sunk into AI data centers and GPUs. The financials, timelines, and physical constraints don’t add up—and the media isn’t challenging them.\r\n\r\nWhy this isn’t like fiber, dot-com, or Uber\r\n- AI data centers aren’t like fiber because GPUs have few viable use cases outside large-scale AI training and inference. There’s no broad, hyperscale alternative revenue stream.\r\n- Yet data center capex has exploded: a conservative estimate is ~$400 billion already, likely over $500 billion when including private equity, all to create capacity for an industry that hasn’t proven sustainable demand.\r\n- In the first half of 2025, data center construction contributed more to US GDP growth than all consumer spending combined—an extraordinary imbalance if end demand doesn’t materialize.\r\n\r\nThe OpenAI–Nvidia funding narrative\r\n- The headline $100 billion Nvidia “deal” is not $100 billion in cash. According to CNBC, only an initial $10 billion at a $500 billion valuation is set; further $10 billion tranches depend on OpenAI bringing new capacity online at then-current valuations. Ed calls it a terrible structure that assumes OpenAI can build massive capacity first.\r\n- The remaining $90 billion is contingent on OpenAI building roughly $125 billion worth of data centers and filling them with about $200 billion of GPUs—on a timeline faster than anyone has ever built at that scale. There’s no evidence of land, permits, or construction for these facilities.\r\n- Crucially, these Nvidia-tied data centers are separate from OpenAI’s “Stargate” and separate from Oracle’s builds, despite public confusion.\r\n\r\nOpenAI’s costs, deals, and runway problems\r\n- Example: the 1.1–1.2 gigawatt Abilene, Texas facility being built by Oracle and Crusoe for OpenAI needed $15 billion in debt—excluding roughly $40 billion in chips. That’s a hint at how expensive this really is.\r\n- OpenAI has reportedly agreed to spend $300 billion on compute with Oracle, plus another $100 billion in “backup” compute. But its leaked projections show no room for those costs.\r\n- A Microsoft–OpenAI “next phase” announcement was just a non-binding MOU—not a finalized deal.\r\n- OpenAI must convert to a for-profit by end of 2025 or lose $20 billion from SoftBank.\r\n- Venture capital could run out at the current pace in about six quarters, according to VC John Sakoda—with OpenAI and Anthropic consuming a significant share. That threatens the broader tech funding environment.\r\n\r\nThe revenue and cash burn projections Ed says defy reality\r\n- OpenAI’s internal figures reportedly show:\r\n  - 2025: $13 billion in revenue, negative $9 billion free cash flow.\r\n  - 2026: ~$30 billion revenue, negative $17 billion FCF.\r\n  - 2027: $60 billion revenue, negative $35 billion FCF.\r\n  - 2028: $100 billion revenue, negative $47 billion FCF.\r\n  - 2029: $145 billion revenue, negative $8 billion FCF.\r\n  - 2030: $200 billion revenue, positive $38 billion FCF.\r\n- The implied swing—from minus $47 billion to plus $38 billion in two years while revenues soar—is what Ed calls implausible.\r\n- The comparisons are even bolder: surpassing Salesforce by 2026, Oracle by 2027, TSMC and Tesla by 2028, Nvidia by 2029, and even Meta by 2030—while selling access to models in an industry that totaled about $60 billion in 2025. There’s no clear path explaining how.\r\n\r\nBuild times and hard constraints\r\n- Data centers take years. Oracle and Crusoe are averaging roughly 2.5 years per gigawatt today.\r\n- Nvidia has suggested the first gigawatt for OpenAI could arrive in the second half of 2026—but there’s no land, permits, or construction in place to make that plausible.\r\n- Costs are murky, and public statements don’t reconcile. Crusoe’s 1.2 gigawatt JV implies around $12.5 billion of construction per gigawatt, before GPUs. Ed’s math suggests hundreds of billions for GPUs alone for the planned scale, far below public claims of $50–60 billion per gigawatt. The numbers vary wildly, and the press isn’t reconciling them.\r\n\r\nThe bigger critique: no real demand, and GPUs aren’t railroads\r\n- Past bubbles left durable infrastructure. Victorian rail still works; it moves people and goods. GPUs aren’t that. They’re power-hungry, require specialized cooling, depreciate quickly, and have limited resale value. They’re not broadly adaptable like CPUs.\r\n- Ed’s thesis: real demand for generative AI isn’t there. The perceived demand is a mirage, created by hoarding GPUs to keep services running and to signal growth. That burns cash—an estimated $8 billion in 2025 and potentially hundreds of billions by 2030.\r\n\r\nMedia credulity and systemic risk\r\n- Ed argues Nvidia is propping up the industry’s core revenue engine while time runs out to find sustainable growth, and the media has largely accepted vague announcements without details on land, builds, or financing.\r\n- If OpenAI’s promises unravel, the consequence isn’t just one company. It risks draining the venture ecosystem, misallocating capital at historic scale, and leaving little lasting value.\r\n\r\nConclusion\r\nEd’s bottom line: the AI bubble collapses under the weight of physics, permitting, capital costs, cash burn, and absent demand. The timelines don’t work, the money doesn’t pencil, and the deals are contingent on capacity that doesn’t exist. When reality catches up—funding tightens, data centers slip, and customers don’t appear at the projected scale—the implosion follows. His call to listeners: look past the headlines, do the basic math, and demand specifics about capacity, costs, and timelines.";
 
-                var response = await chatClient.CompleteChatAsync(messages, chatOptions);
+                var response = await chatClient.CompleteChatAsync(messages, chatOptions, cancellationToken);
                 var summary = response.Value.Content[0].Text;
 
                 _logger.LogInformation("Summarization completed. Summary length: {Length} characters, ~{Words} words",
@@ -411,7 +412,7 @@ Provide your summary below:";
                 if (wordCount > 800)
                 {
                     _logger.LogWarning("Summary exceeded target length ({Words} words). Performing second pass compression.", wordCount);
-                    summary = await CompressSummaryAsync(chatClient, summary);
+                    summary = await CompressSummaryAsync(chatClient, summary, cancellationToken);
                 }
 
                 return summary;
@@ -423,7 +424,7 @@ Provide your summary below:";
             }
         }
 
-        private async Task<string> CompressSummaryAsync(ChatClient chatClient, string initialSummary)
+        private async Task<string> CompressSummaryAsync(ChatClient chatClient, string initialSummary, CancellationToken cancellationToken)
         {
             var compressionPrompt = $@"The following summary is slightly too long for a 5-minute audio narration. Please compress it to exactly 750 words or fewer while preserving ALL key points and maintaining natural flow for speech.
 
@@ -440,7 +441,7 @@ Provide the compressed version:";
 
             // Uncomment for testing
             // var compressedSummary = "This final installment of Better Offline with Ed Zitron lays out why the current AI boom implodes: the industry is making its most reckless bet yet, pouring hundreds of billions into data centers and GPUs without real, sustainable demand. The financials, timelines, and physical constraints don’t pencil out—and the press largely isn’t pressing for details.\r\n\r\nWhy this isn’t like fiber, dot-com, or Uber\r\n- GPUs have few viable uses outside large-scale AI training and inference. Unlike fiber or cloud infrastructure, there’s no broad alternate revenue stream to backfill excess capacity.\r\n- Yet data center capex has exploded: a conservative estimate is around $400 billion already, likely over $500 billion including private equity, to build capacity for demand that hasn’t been proven.\r\n- In the first half of 2025, data center construction contributed more to US GDP growth than all consumer spending combined—an extraordinary imbalance if end demand never materializes.\r\n\r\nThe OpenAI–Nvidia funding narrative\r\n- The headline $100 billion Nvidia “deal” isn’t $100 billion in cash. CNBC reports only an initial $10 billion at a $500 billion valuation; additional $10 billion tranches depend on OpenAI bringing new capacity online at then-current valuations. Ed calls that a terrible structure that assumes OpenAI can build massive capacity first.\r\n- The remaining $90 billion is contingent on OpenAI building roughly $125 billion of data centers and buying about $200 billion of GPUs—faster than anyone has ever built at that scale. There’s no evidence of land, permits, or construction for these facilities.\r\n- These Nvidia-tied data centers are separate from OpenAI’s “Stargate” and separate from Oracle’s builds, despite public confusion.\r\n\r\nOpenAI’s costs, deals, and runway problems\r\n- The 1.1–1.2 gigawatt Abilene, Texas facility being built by Oracle and Crusoe for OpenAI needed $15 billion in debt—excluding roughly $40 billion in chips. That hints at how expensive this really is.\r\n- OpenAI has reportedly agreed to spend $300 billion on compute with Oracle, plus another $100 billion in “backup” compute—costs that don’t fit its leaked projections.\r\n- The Microsoft–OpenAI “next phase” was a non-binding MOU, not a finalized deal.\r\n- OpenAI must convert to a for-profit by end of 2025 or lose $20 billion from SoftBank.\r\n- Venture capital could run out at the current pace in about six quarters, says VC John Sakoda, with OpenAI and Anthropic consuming a significant share—threatening broader tech funding.\r\n\r\nThe revenue and cash burn projections Ed says defy reality\r\n- OpenAI’s internal figures reportedly show:\r\n  - 2025: $13 billion revenue, negative $9 billion free cash flow.\r\n  - 2026: ~$30 billion revenue, negative $17 billion FCF.\r\n  - 2027: $60 billion revenue, negative $35 billion FCF.\r\n  - 2028: $100 billion revenue, negative $47 billion FCF.\r\n  - 2029: $145 billion revenue, negative $8 billion FCF.\r\n  - 2030: $200 billion revenue, positive $38 billion FCF.\r\n- The implied swing—from minus $47 billion to plus $38 billion in two years while revenues explode—is what Ed calls implausible.\r\n- The comparisons are even bolder: surpassing Salesforce by 2026, Oracle by 2027, TSMC and Tesla by 2028, Nvidia by 2029, and Meta by 2030—while selling access to models in an industry totaling about $60 billion in 2025. There’s no clear path to that scale.\r\n\r\nBuild times and hard constraints\r\n- Data centers take years. Oracle and Crusoe are averaging roughly 2.5 years per gigawatt today.\r\n- Nvidia has suggested the first gigawatt for OpenAI could arrive in the second half of 2026—but there’s no land, permits, or construction in place to make that plausible.\r\n- Costs are murky, and public statements don’t reconcile. Crusoe’s 1.2 gigawatt JV implies around $12.5 billion of construction per gigawatt, before GPUs. Ed’s math suggests hundreds of billions for GPUs alone at the planned scale, while some public claims suggest $50–60 billion per gigawatt. The numbers vary wildly, and the press isn’t reconciling them.\r\n\r\nThe bigger critique: no real demand, and GPUs aren’t railroads\r\n- Past bubbles left durable, broadly useful infrastructure. Victorian railways still move people and goods. GPUs aren’t that: they’re power-hungry, need specialized cooling, depreciate quickly, and have limited resale value. They’re not as adaptable as CPUs.\r\n- Ed’s thesis: real demand for generative AI isn’t there. The perceived demand is a mirage created by hoarding GPUs to keep services running and to signal growth. That burns cash—an estimated $8 billion in 2025 and potentially hundreds of billions by 2030.\r\n\r\nMedia credulity and systemic risk\r\n- Ed argues Nvidia is propping up the industry’s core revenue engine while time runs out to find sustainable growth, and the media has largely accepted vague announcements without specifics on land, builds, or financing.\r\n- If OpenAI’s promises unravel, the fallout won’t be contained to one company. It risks draining the venture ecosystem, misallocating capital at historic scale, and leaving little lasting value.\r\n\r\nConclusion\r\nEd’s bottom line: the AI bubble collapses under the weight of physics, permitting, capital costs, cash burn, and absent demand. The timelines don’t work, the money doesn’t pencil, and the deals are contingent on capacity that doesn’t exist. When reality catches up—funding tightens, data centers slip, and customers don’t appear at the projected scale—the implosion follows. His call to listeners: look past the headlines, do the basic math, and demand specifics about capacity, costs, and timelines.";
-            var response = await chatClient.CompleteChatAsync(messages);
+            var response = await chatClient.CompleteChatAsync(messages, cancellationToken: cancellationToken);
             var compressedSummary = response.Value.Content[0].Text;
             _logger.LogInformation("Compression completed. New length: ~{Words} words",
                 compressedSummary.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length);
@@ -490,7 +491,7 @@ Provide the compressed version:";
                     SpeedRatio = speedRatio
                 };
 
-                var result = await audioClient.GenerateSpeechAsync(text, GeneratedSpeechVoice.Alloy, generateOptions);
+                var result = await audioClient.GenerateSpeechAsync(text, GeneratedSpeechVoice.Alloy, generateOptions, cancellationToken);
 
                 // Ensure directory exists
                 var directory = Path.GetDirectoryName(outputFilePath);
@@ -502,7 +503,7 @@ Provide the compressed version:";
                 // Save audio to file
                 using var audioStream = result.Value.ToStream();
                 using var fileStream = File.Create(outputFilePath);
-                await audioStream.CopyToAsync(fileStream);
+                await audioStream.CopyToAsync(fileStream, cancellationToken);
 
                 _logger.LogInformation("Text-to-speech generation completed. File saved to: {FilePath}", outputFilePath);
 

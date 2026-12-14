@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Quintessentia.Services.Contracts;
 using Quintessentia.Services;
 
@@ -7,6 +8,11 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllersWithViews();
 builder.Services.AddHttpClient();
 builder.Services.AddHttpContextAccessor();
+
+// Configure logging
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole();
+builder.Logging.AddFile("logs/app-{Date}.log", fileSizeLimitBytes: 10_485_760, retainedFileCountLimit: 5);
 
 // Use mock storage services in Development, Azure services in other environments
 if (builder.Environment.IsDevelopment())
@@ -22,6 +28,7 @@ else
 
 // Add application services
 builder.Services.AddScoped<IAudioService, AudioService>();
+builder.Services.AddScoped<IValidationService, ValidationService>();
 
 // Add new refactored services
 builder.Services.AddSingleton<ICacheKeyService, CacheKeyService>();

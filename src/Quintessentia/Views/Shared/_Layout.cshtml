@@ -3,21 +3,25 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - Quintessentia</title>
-    <script type="importmap"></script>
+    <title>@ViewData["Title"] · Quintessentia</title>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/Quintessentia.styles.css" asp-append-version="true" />
 </head>
 <body>
-    <main role="main">
+    <header class="site-header">
+        <a class="brand" asp-controller="Home" asp-action="Index" aria-label="Quintessentia home">
+            <svg aria-hidden="true" width="34" height="40" viewBox="0 0 34 40" fill="none">
+                <path d="M17 1C13 7 2 17 2 24a15 15 0 0 0 30 0C32 17 21 7 17 1Z" fill="currentColor"/>
+                <path d="M9 23v3m4-6v9m4-13v16m4-12v9m4-6v3" stroke="white" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            Quintessentia
+        </a>
+        @await RenderSectionAsync("HeaderActions", required: false)
+    </header>
+    <main>
         @RenderBody()
     </main>
-
-    <script src="~/lib/jquery/dist/jquery.min.js"></script>
-    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="~/js/site.js" asp-append-version="true"></script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

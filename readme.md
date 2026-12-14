@@ -21,7 +21,7 @@ The result is an audio episode "boiled down" to its bare essence - perfect for q
 - **AudioController.cs** - Main processing endpoints:
   - `Process` - Download-only endpoint (no AI processing)
   - `ProcessAndSummarize` - Full AI pipeline endpoint
-  - `ProcessAndSummarizeStream` - Server-Sent Events (SSE) endpoint for real-time progress updates
+  - `ProcessAndSummarizeStream` - Streams server-sent events (SSE) for the form POST; legacy GET requests are also supported
   - `Result` - Displays processing results with audio playback
 
 ### Services/
@@ -46,18 +46,17 @@ The result is an audio episode "boiled down" to its bare essence - perfect for q
 ### Views/
 
 - **Home/Index.cshtml** - Main landing page with audio URL input form and real-time progress tracking
-- **Audio/Result.cshtml** - Results page displaying transcript, summary text, and audio players
+- **Audio/Result.cshtml** - Summary playback, written summary, copy and download controls
 - **Shared/_Layout.cshtml** - Application layout template
 - **Shared/Error.cshtml** - Error page
 
 ### wwwroot/
 
 - **css/** - Custom stylesheets (site.css)
-- **js/** - Client-side JavaScript (site.js)
+- **js/** - Page-specific scripts for progress, settings and results
 - **lib/** - Third-party libraries:
   - Bootstrap 5 (UI framework)
-  - jQuery (DOM manipulation)
-  - Bootstrap Icons (icon library)
+  - jQuery (only loaded by the optional validation partial)
 
 ## Key Features
 
@@ -74,7 +73,7 @@ The application uses Server-Sent Events (SSE) to stream processing status update
 
 - **Episode Cache**: Original MP3 files are cached using SHA-256 hashes of their URLs
 - **Summary Cache**: Processed summaries are cached to avoid reprocessing
-- **Cache Location**: `%LocalAppData%\SpotifySummarizer\PodcastCache`
+- **Storage**: Local files in Development (`LocalStorage:BasePath`), Azure Blob Storage otherwise. A completed summary skips downloading and processing the original again.
 
 ### Flexible Processing Options
 
@@ -112,10 +111,14 @@ See `README_AZURE_SETUP.md` for detailed Azure OpenAI configuration instructions
 ## Running the Application
 
 ```bash
-dotnet run
+dotnet run --project src/Quintessentia --launch-profile http
 ```
 
-The application will start on `https://localhost` (port assigned by Kestrel). Navigate to the homepage, paste a direct MP3 URL, and click "Process & Summarize" to begin.
+Open `http://localhost:5159` and paste a direct audio link, not a podcast web page. To try the Development profile without Azure credentials, use `http://localhost:5159/sample-audio.mp3`. This profile downloads the input but uses a fixed sample summary and narration.
+
+Select **Summarize episode**. You can cancel and retry without losing the link. When processing finishes, play or download the audio, or copy the written summary. If narration fails after the text is saved, follow **Read the written summary**.
+
+**Settings** applies optional Azure overrides. Non-key settings are saved in this browser when storage is available. The API key is sent in the form POST and is cleared when you leave or reload the page. Resetting to defaults takes effect only after you save.
 
 ## Testing & Code Coverage
 

@@ -103,6 +103,13 @@ namespace Quintessentia.Services
             }
         }
 
+        public Task<Stream> OpenReadAsync(string containerName, string blobName, CancellationToken cancellationToken = default)
+        {
+            var blob = GetContainerClient(containerName).GetBlobClient(blobName);
+            var options = new BlobOpenReadOptions(allowModifications: false) { BufferSize = 256 * 1024 };
+            return blob.OpenReadAsync(options, cancellationToken);
+        }
+
         public async Task DownloadToStreamAsync(string containerName, string blobName, Stream targetStream, CancellationToken cancellationToken = default)
         {
             try

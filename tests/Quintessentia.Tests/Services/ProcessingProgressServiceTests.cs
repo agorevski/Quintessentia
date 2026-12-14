@@ -1,5 +1,5 @@
 using FluentAssertions;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Quintessentia.Models;
 using Quintessentia.Services;
@@ -9,528 +9,101 @@ namespace Quintessentia.Tests.Services
 {
     public class ProcessingProgressServiceTests
     {
-        private readonly Mock<IAudioService> _audioServiceMock;
-        private readonly Mock<ICacheKeyService> _cacheKeyServiceMock;
-        private readonly Mock<ILogger<ProcessingProgressService>> _loggerMock;
+        private const string AudioUrl = "https://example.com/audio.mp3";
+        private readonly Mock<IAudioService> _audio = new();
         private readonly ProcessingProgressService _service;
 
         public ProcessingProgressServiceTests()
         {
-            _audioServiceMock = new Mock<IAudioService>();
-            _cacheKeyServiceMock = new Mock<ICacheKeyService>();
-            _loggerMock = new Mock<ILogger<ProcessingProgressService>>();
-
-            _cacheKeyServiceMock
-                .Setup(c => c.GenerateFromUrl(It.IsAny<string>()))
-                .Returns<string>(url => $"cache-{url.GetHashCode()}");
-
-            _service = new ProcessingProgressService(
-                _audioServiceMock.Object,
-                _cacheKeyServiceMock.Object,
-                _loggerMock.Object);
+            _service = new ProcessingProgressService(_audio.Object,
+                new ValidationService(NullLogger<ValidationService>.Instance),
+                NullLogger<ProcessingProgressService>.Instance);
         }
 
-        #region URL Validation Tests
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WithNullUrl_SendsErrorAndThrows()
+        [Theory]
+        [InlineData(null, "MP3 URL is required")]
+        [InlineData("", "MP3 URL is required")]
+        [InlineData("   ", "MP3 URL is required")]
+        [InlineData("not-a-valid-url", "Invalid URL format")]
+        [InlineData("ftp://example.com/audio.mp3", "Invalid URL format")]
+        public async Task InvalidUrls_ReturnValidationMessageWithoutStartingWork(string? url, string message)
         {
-            // Arrange
-            ProcessingStatus? errorStatus = null;
-            Task OnProgress(ProcessingStatus status)
-            {
-                errorStatus = status;
-                return Task.CompletedTask;
-            }
+            var result = await _service.ProcessWithProgressAsync(url!, null, _ => throw new InvalidOperationException());
 
-            // Act & Assert
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
-                _service.ProcessWithProgressAsync(null!, null, OnProgress));
-
-            exception.ParamName.Should().Be("audioUrl");
-            errorStatus.Should().NotBeNull();
-            errorStatus!.IsError.Should().BeTrue();
-            errorStatus.ErrorMessage.Should().Contain("MP3 URL is required");
+            result.Success.Should().BeFalse();
+            result.Message.Should().Contain(message);
+            _audio.VerifyNoOtherCalls();
         }
 
         [Fact]
-        public async Task ProcessWithProgressAsync_WithEmptyUrl_SendsErrorAndThrows()
+        public async Task Progress_IsForwardedInOrder_WithNoExtraDownloadOrTerminalEvent()
         {
-            // Arrange
-            ProcessingStatus? errorStatus = null;
-            Task OnProgress(ProcessingStatus status)
-            {
-                errorStatus = status;
-                return Task.CompletedTask;
-            }
-
-            // Act & Assert
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
-                _service.ProcessWithProgressAsync("", null, OnProgress));
-
-            exception.ParamName.Should().Be("audioUrl");
-            errorStatus.Should().NotBeNull();
-            errorStatus!.IsError.Should().BeTrue();
-        }
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WithWhitespaceUrl_SendsErrorAndThrows()
-        {
-            // Arrange
-            ProcessingStatus? errorStatus = null;
-            Task OnProgress(ProcessingStatus status)
-            {
-                errorStatus = status;
-                return Task.CompletedTask;
-            }
-
-            // Act & Assert
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
-                _service.ProcessWithProgressAsync("   ", null, OnProgress));
-
-            exception.ParamName.Should().Be("audioUrl");
-            errorStatus.Should().NotBeNull();
-            errorStatus!.IsError.Should().BeTrue();
-        }
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WithInvalidUrl_SendsErrorAndThrows()
-        {
-            // Arrange
-            ProcessingStatus? errorStatus = null;
-            Task OnProgress(ProcessingStatus status)
-            {
-                errorStatus = status;
-                return Task.CompletedTask;
-            }
-
-            // Act & Assert
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
-                _service.ProcessWithProgressAsync("not-a-valid-url", null, OnProgress));
-
-            exception.ParamName.Should().Be("audioUrl");
-            errorStatus.Should().NotBeNull();
-            errorStatus!.IsError.Should().BeTrue();
-            errorStatus.ErrorMessage.Should().Contain("Invalid URL format");
-        }
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WithNonHttpUrl_SendsErrorAndThrows()
-        {
-            // Arrange
-            ProcessingStatus? errorStatus = null;
-            Task OnProgress(ProcessingStatus status)
-            {
-                errorStatus = status;
-                return Task.CompletedTask;
-            }
-
-            // Act & Assert
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
-                _service.ProcessWithProgressAsync("ftp://example.com/audio.mp3", null, OnProgress));
-
-            exception.ParamName.Should().Be("audioUrl");
-            errorStatus.Should().NotBeNull();
-            errorStatus!.IsError.Should().BeTrue();
-        }
-
-        #endregion
-
-        #region Progress Tracking Tests
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_SendsProgressUpdates_AtEachStage()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var progressStatuses = new List<ProcessingStatus>();
-
-            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-            _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync("/path/to/episode.mp3");
-            
-            _audioServiceMock
-                .Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                .Callback<string, Action<ProcessingStatus>, CancellationToken>((id, onProgress, ct) =>
+            var stages = new List<string>();
+            using var cts = new CancellationTokenSource();
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), cts.Token))
+                .Returns(async (string url, Func<ProcessingStatus, Task> progress, CancellationToken token) =>
                 {
-                    onProgress(new ProcessingStatus { Stage = "transcribing" });
-                    onProgress(new ProcessingStatus { Stage = "summarizing" });
-                    onProgress(new ProcessingStatus { Stage = "generating-speech" });
-                })
-                .ReturnsAsync("/path/to/summary.mp3");
+                    await progress(new ProcessingStatus { Stage = "downloading", WasCached = true });
+                    await progress(new ProcessingStatus { Stage = "transcribing" });
+                    return new AudioProcessResult
+                    {
+                        Success = true, EpisodeId = "key", WasCached = true,
+                        SummaryAudioPath = "available", SummaryText = "A summary.",
+                        TranscriptWordCount = 10, SummaryWordCount = 2
+                    };
+                });
 
-            Task OnProgress(ProcessingStatus status)
+            var result = await _service.ProcessWithProgressAsync($"  {AudioUrl}  ", null, async status =>
             {
-                progressStatuses.Add(status);
-                return Task.CompletedTask;
-            }
+                await Task.Yield();
+                stages.Add(status.Stage);
+            }, cts.Token);
 
-            // Act
-            var result = await _service.ProcessWithProgressAsync(audioUrl, null, OnProgress);
-
-            // Assert
-            progressStatuses.Should().Contain(s => s.Stage == "downloading");
-            progressStatuses.Should().Contain(s => s.Stage == "downloaded");
-            progressStatuses.Should().Contain(s => s.Stage == "transcribing");
-            progressStatuses.Should().Contain(s => s.Stage == "summarizing");
-            progressStatuses.Should().Contain(s => s.Stage == "generating-speech");
-            progressStatuses.Should().Contain(s => s.Stage == "complete");
-        }
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WithCachedEpisode_IndicatesCache()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var progressStatuses = new List<ProcessingStatus>();
-
-            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-            _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-            _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync("/path/to/episode.mp3");
-            _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync("/path/to/summary.mp3");
-
-            Task OnProgress(ProcessingStatus status)
-            {
-                progressStatuses.Add(status);
-                return Task.CompletedTask;
-            }
-
-            // Act
-            var result = await _service.ProcessWithProgressAsync(audioUrl, null, OnProgress);
-
-            // Assert
-            var downloadingStatus = progressStatuses.FirstOrDefault(s => s.Stage == "downloading");
-            downloadingStatus.Should().NotBeNull();
-            downloadingStatus!.Message.Should().Contain("cache");
-            downloadingStatus.WasCached.Should().BeTrue();
-        }
-
-        #endregion
-
-        #region Error Handling Tests
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WhenDownloadFails_SendsErrorStatus()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            ProcessingStatus? errorStatus = null;
-
-            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-            _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ThrowsAsync(new Exception("Download failed"));
-
-            Task OnProgress(ProcessingStatus status)
-            {
-                if (status.IsError)
-                    errorStatus = status;
-                return Task.CompletedTask;
-            }
-
-            // Act & Assert
-            await Assert.ThrowsAsync<Exception>(() =>
-                _service.ProcessWithProgressAsync(audioUrl, null, OnProgress));
-
-            errorStatus.Should().NotBeNull();
-            errorStatus!.IsError.Should().BeTrue();
-            errorStatus.Stage.Should().Be("error");
-        }
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WhenDownloadReturnsNull_SendsErrorStatus()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            ProcessingStatus? errorStatus = null;
-
-            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-            _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync((string)null!);
-
-            Task OnProgress(ProcessingStatus status)
-            {
-                if (status.IsError)
-                    errorStatus = status;
-                return Task.CompletedTask;
-            }
-
-            // Act & Assert
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                _service.ProcessWithProgressAsync(audioUrl, null, OnProgress));
-
-            errorStatus.Should().NotBeNull();
-            errorStatus!.IsError.Should().BeTrue();
-        }
-
-        #endregion
-
-        #region Cancellation Tests
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_WhenCancelled_SendsCancellationError()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            ProcessingStatus? errorStatus = null;
-            var cts = new CancellationTokenSource();
-
-            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-            _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException());
-
-            Task OnProgress(ProcessingStatus status)
-            {
-                if (status.IsError)
-                    errorStatus = status;
-                return Task.CompletedTask;
-            }
-
-            cts.Cancel();
-
-            // Act & Assert
-            await Assert.ThrowsAsync<OperationCanceledException>(() =>
-                _service.ProcessWithProgressAsync(audioUrl, null, OnProgress, cts.Token));
-
-            errorStatus.Should().NotBeNull();
-            errorStatus!.ErrorMessage.Should().Contain("cancelled");
-        }
-
-        #endregion
-
-        #region Result Assembly Tests
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_ReturnsCompleteResult_WithAllDetails()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var episodePath = "/path/to/episode.mp3";
-            var summaryPath = "/path/to/summary.mp3";
-
-            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-            _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-            _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-            _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(summaryPath);
-
-            // Act
-            var result = await _service.ProcessWithProgressAsync(audioUrl, null, _ => Task.CompletedTask);
-
-            // Assert
-            result.Should().NotBeNull();
+            stages.Should().Equal("downloading", "transcribing");
             result.Success.Should().BeTrue();
-            result.EpisodeId.Should().Be(cacheKey);
-            result.SummaryAudioPath.Should().Be(summaryPath);
+            result.WasCached.Should().BeTrue();
+            result.EpisodeId.Should().Be("key");
+            result.SummaryAudioPath.Should().Be("available");
+            result.SummaryText.Should().Be("A summary.");
+            result.TranscriptWordCount.Should().Be(10);
+            result.SummaryWordCount.Should().Be(2);
             result.ProcessingDuration.Should().NotBeNull();
+            _audio.Verify(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), cts.Token), Times.Once);
+            _audio.VerifyNoOtherCalls();
         }
 
-        #endregion
-
-        #region TrimNonAlphanumeric Integration Tests
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_TrimsSummaryText_RemovingLeadingNonAlphanumeric()
+        [Theory]
+        [InlineData("   ***Hello World***   ", "Hello World")]
+        [InlineData("!!!???***", "")]
+        [InlineData("", "")]
+        [InlineData(null, null)]
+        public async Task SummaryText_IsTakenFromThePipelineWithoutRequiringTemporaryTextFiles(string? raw, string? expected)
         {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var tempDir = Path.GetTempPath();
-            var episodePath = Path.Combine(tempDir, $"{cacheKey}.mp3");
-            var summaryTextPath = Path.Combine(tempDir, $"{cacheKey}_summary.txt");
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new AudioProcessResult { Success = true, SummaryText = raw });
 
-            try
-            {
-                // Create temp files with non-alphanumeric characters
-                Directory.CreateDirectory(tempDir);
-                File.WriteAllText(episodePath, "temp");
-                File.WriteAllText(summaryTextPath, "   ***Hello World***   ");
+            var result = await _service.ProcessWithProgressAsync(AudioUrl, null, _ => Task.CompletedTask);
 
-                _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-                _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync("/path/to/summary.mp3");
-
-                // Act
-                var result = await _service.ProcessWithProgressAsync(audioUrl, null, _ => Task.CompletedTask);
-
-                // Assert
-                result.SummaryText.Should().Be("Hello World");
-            }
-            finally
-            {
-                // Cleanup
-                if (File.Exists(episodePath)) File.Delete(episodePath);
-                if (File.Exists(summaryTextPath)) File.Delete(summaryTextPath);
-            }
+            result.SummaryText.Should().Be(expected);
+            result.TranscriptWordCount.Should().BeNull();
         }
 
         [Fact]
-        public async Task ProcessWithProgressAsync_TrimsSummaryText_HandlesAllNonAlphanumeric()
+        public async Task DownloadFailure_PropagatesWithoutDuplicateErrorUpdates()
         {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var tempDir = Path.GetTempPath();
-            var episodePath = Path.Combine(tempDir, $"{cacheKey}.mp3");
-            var summaryTextPath = Path.Combine(tempDir, $"{cacheKey}_summary.txt");
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("Download failed"));
 
-            try
-            {
-                // Create temp files
-                Directory.CreateDirectory(tempDir);
-                File.WriteAllText(episodePath, "temp");
-                File.WriteAllText(summaryTextPath, "!!!???***");
-
-                _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-                _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync("/path/to/summary.mp3");
-
-                // Act
-                var result = await _service.ProcessWithProgressAsync(audioUrl, null, _ => Task.CompletedTask);
-
-                // Assert - Should return empty string when no alphanumeric characters
-                result.SummaryText.Should().BeEmpty();
-            }
-            finally
-            {
-                // Cleanup
-                if (File.Exists(episodePath)) File.Delete(episodePath);
-                if (File.Exists(summaryTextPath)) File.Delete(summaryTextPath);
-            }
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                _service.ProcessWithProgressAsync(AudioUrl, null, _ => throw new InvalidOperationException()));
         }
 
         [Fact]
-        public async Task ProcessWithProgressAsync_HandlesEmptySummaryText()
+        public async Task CancelledRequest_SkipsProcessingAndDoesNotWriteToClient()
         {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var tempDir = Path.GetTempPath();
-            var episodePath = Path.Combine(tempDir, $"{cacheKey}.mp3");
-            var summaryTextPath = Path.Combine(tempDir, $"{cacheKey}_summary.txt");
-
-            try
-            {
-                // Create temp files
-                Directory.CreateDirectory(tempDir);
-                File.WriteAllText(episodePath, "temp");
-                File.WriteAllText(summaryTextPath, "");
-
-                _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-                _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync("/path/to/summary.mp3");
-
-                // Act
-                var result = await _service.ProcessWithProgressAsync(audioUrl, null, _ => Task.CompletedTask);
-
-                // Assert
-                result.SummaryText.Should().BeEmpty();
-            }
-            finally
-            {
-                // Cleanup
-                if (File.Exists(episodePath)) File.Delete(episodePath);
-                if (File.Exists(summaryTextPath)) File.Delete(summaryTextPath);
-            }
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                _service.ProcessWithProgressAsync(AudioUrl, null, _ => throw new InvalidOperationException(), new CancellationToken(true)));
+            _audio.VerifyNoOtherCalls();
         }
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_CountsWordsCorrectly_InTranscriptAndSummary()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var tempDir = Path.GetTempPath();
-            var episodePath = Path.Combine(tempDir, $"{cacheKey}.mp3");
-            var transcriptPath = Path.Combine(tempDir, $"{cacheKey}_transcript.txt");
-            var summaryTextPath = Path.Combine(tempDir, $"{cacheKey}_summary.txt");
-
-            try
-            {
-                // Create temp files
-                Directory.CreateDirectory(tempDir);
-                File.WriteAllText(episodePath, "temp");
-                File.WriteAllText(transcriptPath, "This is a test transcript with ten words in it.");
-                File.WriteAllText(summaryTextPath, "Short summary text");
-
-                _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-                _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync("/path/to/summary.mp3");
-
-                // Act
-                var result = await _service.ProcessWithProgressAsync(audioUrl, null, _ => Task.CompletedTask);
-
-                // Assert
-                result.TranscriptWordCount.Should().Be(10);
-                result.SummaryWordCount.Should().Be(3);
-            }
-            finally
-            {
-                // Cleanup
-                if (File.Exists(episodePath)) File.Delete(episodePath);
-                if (File.Exists(transcriptPath)) File.Delete(transcriptPath);
-                if (File.Exists(summaryTextPath)) File.Delete(summaryTextPath);
-            }
-        }
-
-        [Fact]
-        public async Task ProcessWithProgressAsync_HandlesMissingTranscriptFile()
-        {
-            // Arrange
-            var audioUrl = "https://example.com/audio.mp3";
-            var cacheKey = "test-cache-key";
-            var tempDir = Path.GetTempPath();
-            var episodePath = Path.Combine(tempDir, $"{cacheKey}.mp3");
-
-            try
-            {
-                // Create only episode file, no transcript
-                Directory.CreateDirectory(tempDir);
-                File.WriteAllText(episodePath, "temp");
-
-                _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(audioUrl)).Returns(cacheKey);
-                _audioServiceMock.Setup(a => a.IsEpisodeCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.IsSummaryCachedAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-                _audioServiceMock.Setup(a => a.GetOrDownloadEpisodeAsync(audioUrl, It.IsAny<CancellationToken>())).ReturnsAsync(episodePath);
-                _audioServiceMock.Setup(a => a.ProcessAndSummarizeEpisodeAsync(cacheKey, It.IsAny<Action<ProcessingStatus>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync("/path/to/summary.mp3");
-
-                // Act
-                var result = await _service.ProcessWithProgressAsync(audioUrl, null, _ => Task.CompletedTask);
-
-                // Assert - Should handle missing files gracefully
-                result.TranscriptWordCount.Should().BeNull();
-                result.SummaryText.Should().BeNull();
-            }
-            finally
-            {
-                // Cleanup
-                if (File.Exists(episodePath)) File.Delete(episodePath);
-            }
-        }
-
-        #endregion
     }
 }

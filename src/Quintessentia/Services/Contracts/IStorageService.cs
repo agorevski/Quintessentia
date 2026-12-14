@@ -7,6 +7,9 @@ namespace Quintessentia.Services.Contracts
         /// </summary>
         Task<string> UploadStreamAsync(string containerName, string blobName, Stream stream, CancellationToken cancellationToken = default);
 
+        /// <summary>Opens a seekable stream for range requests. The caller owns the stream.</summary>
+        Task<Stream> OpenReadAsync(string containerName, string blobName, CancellationToken cancellationToken = default);
+
         /// <summary>
         /// Downloads a blob to a stream
         /// </summary>

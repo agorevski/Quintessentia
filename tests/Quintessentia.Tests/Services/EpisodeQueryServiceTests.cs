@@ -124,7 +124,7 @@ namespace Quintessentia.Tests.Services
                 TranscriptWordCount = 1000,
                 SummaryWordCount = 100
             };
-            var summaryText = "   This is the summary text.   ";
+            var summaryText = "   “This is the summary text.”   ";
 
             _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(episodeId)).Returns(cacheKey);
             _metadataServiceMock.Setup(m => m.EpisodeExistsAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(true);
@@ -149,7 +149,7 @@ namespace Quintessentia.Tests.Services
             result.EpisodeId.Should().Be(cacheKey);
             result.SummaryWasCached.Should().BeTrue();
             result.SummaryAudioPath.Should().Be("available");
-            result.SummaryText.Should().Be("This is the summary text");
+            result.SummaryText.Should().Be("“This is the summary text.”");
             result.TranscriptWordCount.Should().Be(1000);
             result.SummaryWordCount.Should().Be(100);
         }
@@ -180,7 +180,44 @@ namespace Quintessentia.Tests.Services
             // Assert
             result.Should().NotBeNull();
             result.Success.Should().BeTrue();
-            result.SummaryText.Should().BeNull(); // Should continue without text
+            result.SummaryText.Should().BeNull();
+            result.SummaryAudioPath.Should().Be("available");
+            result.TranscriptWordCount.Should().Be(1000);
+            result.SummaryWordCount.Should().Be(100);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task GetResultAsync_WithoutReadableMetadata_ReturnsAvailableSummaryContent(bool hasAudio)
+        {
+            const string key = "episode";
+            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(key)).Returns(key);
+            _metadataServiceMock.Setup(m => m.EpisodeExistsAsync(key, default)).ReturnsAsync(true);
+            _metadataServiceMock.Setup(m => m.SummaryExistsAsync(key, default)).ReturnsAsync(hasAudio);
+            _metadataServiceMock.Setup(m => m.GetSummaryMetadataAsync(key, default)).ThrowsAsync(new IOException());
+            _storageServiceMock.Setup(s => s.ExistsAsync("transcripts", "episode_summary.txt", default)).ReturnsAsync(true);
+            _storageServiceMock.Setup(s => s.DownloadToStreamAsync("transcripts", "episode_summary.txt", It.IsAny<Stream>(), default))
+                .Callback<string, string, Stream, CancellationToken>((_, _, stream, _) => stream.Write("A\n\nB!"u8))
+                .Returns(Task.CompletedTask);
+
+            var result = await _service.GetResultAsync(key);
+
+            result.SummaryText.Should().Be("A\n\nB!");
+            result.SummaryAudioPath.Should().Be(hasAudio ? "available" : null);
+        }
+
+        [Fact]
+        public async Task GetResultAsync_WhenTextDownloadIsCanceled_PropagatesCancellation()
+        {
+            const string key = "episode";
+            _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(key)).Returns(key);
+            _metadataServiceMock.Setup(m => m.EpisodeExistsAsync(key, default)).ReturnsAsync(true);
+            _metadataServiceMock.Setup(m => m.SummaryExistsAsync(key, default)).ReturnsAsync(true);
+            _storageServiceMock.Setup(s => s.DownloadToStreamAsync("transcripts", "episode_summary.txt", It.IsAny<Stream>(), default))
+                .ThrowsAsync(new OperationCanceledException());
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() => _service.GetResultAsync(key));
         }
 
         #endregion
@@ -235,19 +272,15 @@ namespace Quintessentia.Tests.Services
             _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(episodeId)).Returns(cacheKey);
             _metadataServiceMock.Setup(m => m.EpisodeExistsAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
-            _storageServiceMock.Setup(s => s.DownloadToStreamAsync("episodes", $"{cacheKey}.mp3", It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
-                .Callback<string, string, Stream, CancellationToken>((container, blob, stream, ct) =>
-                {
-                    stream.Write(audioData, 0, audioData.Length);
-                    stream.Position = 0;
-                })
-                .Returns(Task.CompletedTask);
+            using var source = new MemoryStream(audioData);
+            _storageServiceMock.Setup(s => s.OpenReadAsync("episodes", $"{cacheKey}.mp3", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(source);
 
             // Act
             var stream = await _service.GetEpisodeStreamAsync(episodeId);
 
             // Assert
-            stream.Should().NotBeNull();
+            stream.Should().BeSameAs(source);
             stream.Position.Should().Be(0);
             stream.CanRead.Should().BeTrue();
 
@@ -309,19 +342,15 @@ namespace Quintessentia.Tests.Services
             _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(episodeId)).Returns(cacheKey);
             _metadataServiceMock.Setup(m => m.SummaryExistsAsync(cacheKey, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
-            _storageServiceMock.Setup(s => s.DownloadToStreamAsync("summaries", $"{cacheKey}_summary.mp3", It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
-                .Callback<string, string, Stream, CancellationToken>((container, blob, stream, ct) =>
-                {
-                    stream.Write(audioData, 0, audioData.Length);
-                    stream.Position = 0;
-                })
-                .Returns(Task.CompletedTask);
+            using var source = new MemoryStream(audioData);
+            _storageServiceMock.Setup(s => s.OpenReadAsync("summaries", $"{cacheKey}_summary.mp3", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(source);
 
             // Act
             var stream = await _service.GetSummaryStreamAsync(episodeId);
 
             // Assert
-            stream.Should().NotBeNull();
+            stream.Should().BeSameAs(source);
             stream.Position.Should().Be(0);
             stream.CanRead.Should().BeTrue();
 
@@ -329,27 +358,6 @@ namespace Quintessentia.Tests.Services
             var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length));
             bytesRead.Should().Be(audioData.Length);
             buffer.Should().BeEquivalentTo(audioData);
-        }
-
-        #endregion
-
-        #region TrimNonAlphanumeric Tests
-
-        [Theory]
-        [InlineData("Hello World")]
-        [InlineData("  Hello World  ")]
-        [InlineData("!!!Hello!!!")]
-        [InlineData("123Test456")]
-        [InlineData("   ")]
-        [InlineData("")]
-        public void TrimNonAlphanumeric_TrimsCorrectly(string input)
-        {
-            // This tests the private TrimNonAlphanumeric method indirectly
-            // We verify the expected behavior by checking that the input can be processed
-            var trimmed = input.Trim();
-            trimmed.Should().NotBeNull();
-            // The actual trimming logic is tested through the public methods that use it
-            input.Should().NotBeNull("input parameter is used to test various trimming scenarios");
         }
 
         #endregion

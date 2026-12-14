@@ -5,10 +5,10 @@ This document provides a comprehensive checklist for manually testing the user e
 ## Prerequisites
 
 Before testing:
-- [ ] Application is running locally via `dotnet run`
-- [ ] Azure OpenAI credentials are configured in `appsettings.json`
+- [ ] Run `dotnet run --project src/Quintessentia --launch-profile http` from the repository root
+- [ ] Use Development’s mock AI for local tests; use an appropriately configured deployment to test actual narration
 - [ ] Browser DevTools are available for inspection
-- [ ] Test with sample MP3 URL: `https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3`
+- [ ] Test with `http://localhost:5159/sample-audio.mp3` (vary the query string to exercise a cache miss)
 
 ---
 
@@ -32,9 +32,8 @@ Before testing:
 
 ### TC-UX-002: Branding Consistency
 - [ ] Verify logo/title displays "Quintessentia" with droplet icon
-- [ ] Check cyan/teal color scheme (#0891b2) is applied
-- [ ] Verify tagline "Distilling audio down to its pure essence" is visible
-- [ ] Check text shadows and visual effects are consistent
+- [ ] Verify the teal brand link returns to the episode form
+- [ ] Check the headline and description explain the audio and written outputs
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -52,13 +51,11 @@ Before testing:
 ---
 
 ### TC-UX-004: Button States
-- [ ] Hover over "Process & Summarize" button
+- [ ] Hover over "Summarize episode" button
   - Visual feedback (color change, shadow, etc.)
 - [ ] Click and hold button
   - Active state shows visual change
-- [ ] Try to click disabled button (while processing)
-  - Cursor shows "not-allowed" state
-  - Button appears visually disabled
+- [ ] Settings cannot be changed during processing
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -80,7 +77,7 @@ Before testing:
 
 ### TC-UX-006: Placeholder Text Clarity
 - [ ] Read placeholder text in URL field
-- [ ] Verify it shows example format: `https://example.com/audio-episode.mp3`
+- [ ] Verify it shows example format: `https://example.com/episode.mp3`
 - [ ] Placeholder disappears when typing begins
 
 **Result:** ✅ Pass / ❌ Fail  
@@ -89,8 +86,8 @@ Before testing:
 ---
 
 ### TC-UX-007: Required Field Validation
-- [ ] Click "Process & Summarize" without entering URL
-- [ ] Browser native validation message appears
+- [ ] Click "Summarize episode" without entering a URL
+- [ ] Inline validation appears and focus returns to the input
 - [ ] Message clearly indicates field is required
 
 **Result:** ✅ Pass / ❌ Fail  
@@ -100,7 +97,7 @@ Before testing:
 
 ### TC-UX-008: URL Format Hint
 - [ ] Check help text below input field
-- [ ] Text reads: "Paste a direct URL to an MP3 audio file"
+- [ ] Expand "Where do I find an MP3 link?" to see how to copy an audio link
 - [ ] Text is readable (good contrast, appropriate size)
 
 **Result:** ✅ Pass / ❌ Fail  
@@ -111,10 +108,9 @@ Before testing:
 ## 3. Processing Feedback
 
 ### TC-UX-009: Button Loading State
-- [ ] Enter valid URL and click "Process & Summarize"
-- [ ] Button text changes to "Processing..."
-- [ ] Spinner icon appears next to text
-- [ ] Button is visually disabled
+- [ ] Enter a valid URL and select "Summarize episode"
+- [ ] Progress appears and "Cancel processing" replaces the submit button
+- [ ] Pressing Enter in the input does not start a second request
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -123,7 +119,7 @@ Before testing:
 
 ### TC-UX-010: Form Disabled During Processing
 - [ ] While processing, try to click in URL field
-- [ ] Verify field is disabled
+- [ ] Verify field is read-only
 - [ ] Try to edit URL - should not be possible
 
 **Result:** ✅ Pass / ❌ Fail  
@@ -131,11 +127,9 @@ Before testing:
 
 ---
 
-### TC-UX-011: Progress Bar Animation
+### TC-UX-011: Progress Bar
 - [ ] Watch progress bar fill during processing
-- [ ] Verify smooth animation (no jumps)
-- [ ] Check striped pattern is animated
-- [ ] Bar height is appropriate (~25px)
+- [ ] Verify progress moves forward as stages change, without resetting
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -145,17 +139,15 @@ Before testing:
 ### TC-UX-012: Progress Percentage Display
 - [ ] Progress bar shows percentage text (e.g., "25%")
 - [ ] Percentage updates as processing progresses
-- [ ] Text is centered and readable
-- [ ] Final percentage reaches 100%
+- [ ] Text is readable and the result opens immediately on completion
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
 
 ---
 
-### TC-UX-013: Status List Updates
-- [ ] Status messages appear in list as processing progresses
-- [ ] Each message has appropriate icon
+### TC-UX-013: Status Updates
+- [ ] A single current message is visible and announced
 - [ ] Messages appear in sequence (downloading → transcribing → etc.)
 
 **Result:** ✅ Pass / ❌ Fail  
@@ -163,31 +155,27 @@ Before testing:
 
 ---
 
-### TC-UX-014: Status List Scrolling
-- [ ] Verify list auto-scrolls to show latest update
-- [ ] No manual scrolling required to see progress
+### TC-UX-014: Cancellation
+- [ ] Cancel during transcription and check that the link stays editable
+- [ ] Retry immediately and verify the canceled request cannot redirect or overwrite progress
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
 
 ---
 
-### TC-UX-015: Stage Icon Clarity
-- [ ] Downloading: download icon (bi-download)
-- [ ] Transcribing: microphone icon (bi-mic)
-- [ ] Summarizing: lightning icon (bi-lightning)
-- [ ] Generating speech: speaker icon (bi-volume-up)
-- [ ] Complete: check circle icon (bi-check-circle-fill)
+### TC-UX-015: Interrupted Narration
+- [ ] Simulate a connection failure during narration after the summary is saved
+- [ ] Open "Read the written summary" and verify that text remains usable without audio
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
 
 ---
 
-### TC-UX-016: Color Coding of Status Items
-- [ ] In-progress items: yellow/warning color
-- [ ] Completed items: green/success color
-- [ ] Error items (if any): red/danger color
+### TC-UX-016: Non-streaming Fallback
+- [ ] Disable JavaScript and reload
+- [ ] Submit a valid URL and check the results render with playback and text
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -196,11 +184,9 @@ Before testing:
 
 ## 4. Settings Modal
 
-### TC-UX-017: Modal Opening Animation
-- [ ] Click settings gear icon (top-right of form)
-- [ ] Modal slides in smoothly
-- [ ] Background dims/blurs
-- [ ] Modal is centered on screen
+### TC-UX-017: Modal Opening
+- [ ] Click Settings in the header
+- [ ] Press Escape immediately; the dialog closes and focus returns to Settings
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -209,8 +195,7 @@ Before testing:
 
 ### TC-UX-018: Custom Badge Visibility
 - [ ] Save any custom setting
-- [ ] Verify blue "Custom" badge appears on gear icon
-- [ ] Badge position: top-right corner of icon
+- [ ] Verify "Custom" appears beside Settings
 - [ ] Badge is clearly visible
 
 **Result:** ✅ Pass / ❌ Fail  
@@ -219,7 +204,7 @@ Before testing:
 ---
 
 ### TC-UX-019: Badge Position
-- [ ] Badge doesn't obscure gear icon
+- [ ] Badge doesn't obscure the button label
 - [ ] Badge size is appropriate (small but readable)
 - [ ] Badge has good contrast with background
 
@@ -239,11 +224,9 @@ Before testing:
 
 ---
 
-### TC-UX-021: Info Alert Clarity
-- [ ] Blue info alert at top of modal
-- [ ] Message: "Override default settings from appsettings.json. Leave fields empty to use defaults."
-- [ ] Alert has info icon
-- [ ] Message is clear and helpful
+### TC-UX-021: Settings Storage
+- [ ] Save a dummy key and a deployment name; reload and check that only the deployment persists
+- [ ] With browser storage blocked, check that save feedback explains the limitation and the form remains usable
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -297,9 +280,9 @@ Before testing:
 
 ### TC-UX-026: Save Button Feedback
 - [ ] Enter custom settings and click "Save Settings"
-- [ ] Alert/confirmation appears: "Settings saved successfully!"
+- [ ] Inline feedback appears without a blocking alert
 - [ ] Modal closes automatically
-- [ ] Custom badge appears on gear icon
+- [ ] Custom badge appears beside Settings
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -308,10 +291,8 @@ Before testing:
 
 ### TC-UX-027: Reset Button Confirmation
 - [ ] Click "Reset to Defaults" button
-- [ ] Confirmation dialog appears
-- [ ] Dialog asks: "Are you sure you want to reset all settings to defaults?"
-- [ ] If confirmed, all fields clear
-- [ ] If cancelled, nothing changes
+- [ ] Cancel and reopen to confirm the previous settings remain
+- [ ] Reset again and save to restore defaults and remove the Custom badge
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -322,11 +303,11 @@ Before testing:
 
 ### TC-UX-028: Audio Player Controls
 - [ ] Navigate to result page after processing
-- [ ] Original audio player displays
+- [ ] Summary audio player displays without autoplay
 - [ ] Click play button - audio plays
 - [ ] Seek bar works (drag to different position)
 - [ ] Volume control works
-- [ ] Summary audio player also functional
+- [ ] Download links for the original and summary work
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -334,10 +315,10 @@ Before testing:
 ---
 
 ### TC-UX-029: Word Count Display
-- [ ] Transcript word count visible (e.g., "1,234 words")
+- [ ] Transcript count appears when available and longer than the summary
 - [ ] Summary word count visible (e.g., "456 words")
 - [ ] Numbers formatted with thousands separator
-- [ ] Reduction percentage or comparison clear
+- [ ] Missing or zero counts do not show invalid ratios
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -350,6 +331,7 @@ Before testing:
 - [ ] Line height provides good spacing
 - [ ] Text is not too wide (good measure)
 - [ ] Background provides good contrast
+- [ ] Copy summary works; denying clipboard access selects the text for manual copying
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -357,7 +339,7 @@ Before testing:
 ---
 
 ### TC-UX-031: Processing Duration Display
-- [ ] Processing duration shown (e.g., "2m 34s")
+- [ ] With JavaScript disabled, open Episode details to see processing duration
 - [ ] Format is clear and readable
 - [ ] Time is accurate to what was experienced
 
@@ -367,9 +349,8 @@ Before testing:
 ---
 
 ### TC-UX-032: Cache Indicators
-- [ ] If from cache, message states "retrieved from cache"
-- [ ] Cache indicator clear and not confusing
-- [ ] User understands what was cached vs. fresh
+- [ ] Re-submit the same link and check the result opens without repeating transcription
+- [ ] A cached form POST without JavaScript shows "Used a saved summary" in Episode details
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**
@@ -401,12 +382,9 @@ Before testing:
 
 ---
 
-### TC-UX-035: API Error Display
-- [ ] Enter invalid API credentials in settings
-- [ ] Try to process audio
-- [ ] Error page displays
-- [ ] Error message doesn't expose API keys or secrets
-- [ ] Message is helpful (e.g., "API authentication failed")
+### TC-UX-035: Wrong Content Type
+- [ ] Submit a link to an HTML page instead of audio
+- [ ] Check the inline message asks for a direct MP3 link without showing internal details
 
 **Result:** ✅ Pass / ❌ Fail  
 **Notes:**

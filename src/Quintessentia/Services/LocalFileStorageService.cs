@@ -96,6 +96,14 @@ namespace Quintessentia.Services
             }
         }
 
+        public Task<Stream> OpenReadAsync(string containerName, string blobName, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var stream = new FileStream(GetFilePath(containerName, blobName), FileMode.Open,
+                FileAccess.Read, FileShare.Read, 4096, useAsync: true);
+            return Task.FromResult<Stream>(stream);
+        }
+
         public async Task DownloadToStreamAsync(string containerName, string blobName, Stream targetStream, CancellationToken cancellationToken = default)
         {
             try

@@ -1,5 +1,4 @@
 using FluentAssertions;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.Protected;
@@ -7,11 +6,10 @@ using Quintessentia.Models;
 using Quintessentia.Services;
 using Quintessentia.Services.Contracts;
 using System.Net;
-using System.Text;
 
 namespace Quintessentia.Tests.Services
 {
-    public class AudioServiceTests
+    public class AudioServiceTests : IDisposable
     {
         private readonly Mock<ILogger<AudioService>> _loggerMock;
         private readonly Mock<IHttpClientFactory> _httpClientFactoryMock;
@@ -21,6 +19,8 @@ namespace Quintessentia.Tests.Services
         private readonly Mock<IStorageConfiguration> _storageConfigurationMock;
         private readonly Mock<ICacheKeyService> _cacheKeyServiceMock;
         private readonly AudioService _audioService;
+        private readonly Mock<HttpMessageHandler> _httpHandler = new();
+        private readonly HttpClient _httpClient;
 
         public AudioServiceTests()
         {
@@ -41,9 +41,8 @@ namespace Quintessentia.Tests.Services
             _cacheKeyServiceMock.Setup(c => c.GenerateFromUrl(It.IsAny<string>()))
                 .Returns<string>(url => "testcachekey");
 
-            // Setup default HttpClient for tests that don't need specific HTTP behavior
-            var defaultHttpClient = new HttpClient();
-            _httpClientFactoryMock.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(defaultHttpClient);
+            _httpClient = new HttpClient(_httpHandler.Object);
+            _httpClientFactoryMock.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(_httpClient);
 
             _audioService = new AudioService(
                 _loggerMock.Object,
@@ -54,6 +53,27 @@ namespace Quintessentia.Tests.Services
                 _storageConfigurationMock.Object,
                 _cacheKeyServiceMock.Object
             );
+        }
+
+        public void Dispose()
+        {
+            _httpClient.Dispose();
+            File.Delete(_audioService.GetCachedEpisodePath("testcachekey"));
+        }
+
+        private void SetupResponse(string url, string contentType, byte[] data, HttpStatusCode status = HttpStatusCode.OK)
+        {
+            _httpHandler.Protected().Setup<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    ItExpr.Is<HttpRequestMessage>(r => r.RequestUri!.OriginalString == url),
+                    ItExpr.IsAny<CancellationToken>())
+                .ReturnsAsync(new HttpResponseMessage(status)
+                {
+                    Content = new ByteArrayContent(data)
+                    {
+                        Headers = { ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType) }
+                    }
+                });
         }
 
         #region TC-F-001: Valid MP3 URL download
@@ -68,26 +88,7 @@ namespace Quintessentia.Tests.Services
                 audioContent[i] = (byte)(i % 256);
             }
 
-            var mockHttpMessageHandler = new Mock<HttpMessageHandler>();
-            mockHttpMessageHandler
-                .Protected()
-                .Setup<Task<HttpResponseMessage>>(
-                    "SendAsync",
-                    ItExpr.IsAny<HttpRequestMessage>(),
-                    ItExpr.IsAny<CancellationToken>()
-                )
-                .ReturnsAsync(new HttpResponseMessage
-                {
-                    StatusCode = HttpStatusCode.OK,
-                    Content = new ByteArrayContent(audioContent)
-                    {
-                        Headers = { ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/mpeg") }
-                    }
-                });
-
-            var httpClient = new HttpClient(mockHttpMessageHandler.Object);
-            var httpClientFactoryMock = new Mock<IHttpClientFactory>();
-            httpClientFactoryMock.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
+            SetupResponse(testUrl, "audio/mpeg", audioContent);
             
             _metadataServiceMock.Setup(m => m.EpisodeExistsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
             _storageServiceMock.Setup(s => s.UploadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -95,19 +96,8 @@ namespace Quintessentia.Tests.Services
             _metadataServiceMock.Setup(m => m.SaveEpisodeMetadataAsync(It.IsAny<AudioEpisode>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
-            // Create a new service instance with the mocked HttpClient
-            var audioService = new AudioService(
-                _loggerMock.Object,
-                httpClientFactoryMock.Object,
-                _azureOpenAIServiceMock.Object,
-                _storageServiceMock.Object,
-                _metadataServiceMock.Object,
-                _storageConfigurationMock.Object,
-                _cacheKeyServiceMock.Object
-            );
-
             // Act
-            var result = await audioService.GetOrDownloadEpisodeAsync(testUrl);
+            var result = await _audioService.GetOrDownloadEpisodeAsync(testUrl);
 
             // Assert
             result.Should().NotBeNullOrEmpty();
@@ -161,24 +151,71 @@ namespace Quintessentia.Tests.Services
             var testUrl = "https://example.com/notfound.mp3";
             var cacheKey = "testcachekey";
             
-            var mockHttpMessageHandler = new Mock<HttpMessageHandler>();
-            mockHttpMessageHandler
-                .Protected()
-                .Setup<Task<HttpResponseMessage>>(
-                    "SendAsync",
-                    ItExpr.IsAny<HttpRequestMessage>(),
-                    ItExpr.IsAny<CancellationToken>()
-                )
-                .ReturnsAsync(new HttpResponseMessage
-                {
-                    StatusCode = HttpStatusCode.NotFound
-                });
-
-            var httpClient = new HttpClient(mockHttpMessageHandler.Object);
-            _httpClientFactoryMock.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
+            SetupResponse(testUrl, "text/html", [], HttpStatusCode.NotFound);
 
             // Act & Assert
             await Assert.ThrowsAsync<HttpRequestException>(() => _audioService.DownloadEpisodeAsync(testUrl, cacheKey));
+        }
+
+        [Theory]
+        [InlineData("text/HTML; charset=utf-8", 100)]
+        [InlineData("application/xhtml+xml", 100)]
+        [InlineData("audio/mpeg", 0)]
+        public async Task ProcessAndSummarizeEpisodeAsync_InvalidResponse_IsNotCachedOrTranscribed(string type, int size)
+        {
+            const string url = "https://example.com/episode";
+            SetupResponse(url, type, new byte[size]);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => _audioService.ProcessAndSummarizeEpisodeAsync(url));
+
+            _storageServiceMock.VerifyNoOtherCalls();
+            _metadataServiceMock.Verify(m => m.SaveEpisodeMetadataAsync(It.IsAny<AudioEpisode>(), It.IsAny<CancellationToken>()), Times.Never);
+            _azureOpenAIServiceMock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task ProcessAndSummarizeEpisodeAsync_MissingCacheKey_IsNeverUsedAsUrl()
+        {
+            await Assert.ThrowsAsync<FileNotFoundException>(() => _audioService.ProcessAndSummarizeEpisodeAsync("testcachekey"));
+            _httpHandler.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task ProcessAndSummarizeEpisodeAsync_EmptyCachedFile_IsNotTranscribed()
+        {
+            _metadataServiceMock.Setup(m => m.EpisodeExistsAsync("testcachekey", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            _storageServiceMock.Setup(s => s.DownloadToFileAsync("episodes", "testcachekey.mp3", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string container, string blob, string path, CancellationToken token) => File.WriteAllBytesAsync(path, [], token));
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => _audioService.ProcessAndSummarizeEpisodeAsync("testcachekey"));
+
+            _azureOpenAIServiceMock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task ProcessAndSummarizeEpisodeAsync_SignedBinaryUrl_DownloadsOnceAndUsesOriginalUrl()
+        {
+            const string url = "https://example.com/audio?signature=abc%2Bdef";
+            SetupResponse(url, "application/octet-stream", [1, 2, 3]);
+            _azureOpenAIServiceMock.Setup(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync("An example\ntranscript");
+            _azureOpenAIServiceMock.Setup(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync("A summary.");
+
+            var result = await _audioService.ProcessAndSummarizeEpisodeAsync(url);
+
+            result.EpisodeId.Should().Be("testcachekey");
+            result.WasCached.Should().BeFalse();
+            result.TranscriptWordCount.Should().Be(3);
+            result.SummaryWordCount.Should().Be(2);
+            result.SummaryText.Should().Be("A summary.");
+            _httpHandler.Protected().Verify("SendAsync", Times.Once(), ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>());
+            _cacheKeyServiceMock.Verify(m => m.GenerateFromUrl(url), Times.Once);
+            _cacheKeyServiceMock.VerifyNoOtherCalls();
+            _metadataServiceMock.Verify(m => m.EpisodeExistsAsync("testcachekey", It.IsAny<CancellationToken>()), Times.Once);
+            _metadataServiceMock.Verify(m => m.SaveEpisodeMetadataAsync(
+                It.Is<AudioEpisode>(e => e.OriginalUrl == url && e.CacheKey == "testcachekey"), It.IsAny<CancellationToken>()), Times.Once);
+            _storageServiceMock.Verify(s => s.DownloadToFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         }
         #endregion
 
@@ -234,7 +271,11 @@ namespace Quintessentia.Tests.Services
             var result = await _audioService.ProcessAndSummarizeEpisodeAsync(episodeId);
 
             // Assert
-            result.Should().NotBeNullOrEmpty();
+            result.Success.Should().BeTrue();
+            result.WasCached.Should().BeTrue();
+            result.SummaryWasCached.Should().BeFalse();
+            result.SummaryText.Should().Be(summary);
+            _storageServiceMock.Verify(s => s.DownloadToFileAsync("episodes", "testcachekey.mp3", It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
             _azureOpenAIServiceMock.Verify(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
             _azureOpenAIServiceMock.Verify(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
             _azureOpenAIServiceMock.Verify(a => a.GenerateSpeechAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -249,17 +290,18 @@ namespace Quintessentia.Tests.Services
             // Arrange
             var episodeId = "testcachekey";
             _metadataServiceMock.Setup(m => m.SummaryExistsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-            _storageServiceMock.Setup(s => s.DownloadToFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns(Task.CompletedTask);
-
             // Act
             var result = await _audioService.ProcessAndSummarizeEpisodeAsync(episodeId);
 
             // Assert
-            result.Should().NotBeNullOrEmpty();
-            _storageServiceMock.Verify(s => s.DownloadToFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
-            _azureOpenAIServiceMock.Verify(a => a.TranscribeAudioAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-            _azureOpenAIServiceMock.Verify(a => a.SummarizeTranscriptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            result.Success.Should().BeTrue();
+            result.SummaryWasCached.Should().BeTrue();
+            result.EpisodeId.Should().Be(episodeId);
+            _metadataServiceMock.Verify(m => m.SummaryExistsAsync(episodeId, It.IsAny<CancellationToken>()), Times.Once);
+            _metadataServiceMock.VerifyNoOtherCalls();
+            _storageServiceMock.VerifyNoOtherCalls();
+            _azureOpenAIServiceMock.VerifyNoOtherCalls();
+            _httpHandler.VerifyNoOtherCalls();
         }
         #endregion
 
@@ -294,14 +336,38 @@ namespace Quintessentia.Tests.Services
                 .Returns(Task.CompletedTask);
 
             // Act
-            await _audioService.ProcessAndSummarizeEpisodeAsync(episodeId, status => progressUpdates.Add(status), CancellationToken.None);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pipeline = _audioService.ProcessAndSummarizeEpisodeAsync(episodeId, async status =>
+            {
+                progressUpdates.Add(status);
+                await release.Task;
+            });
+            progressUpdates.Should().ContainSingle(s => s.Stage == "downloading");
+            _storageServiceMock.VerifyNoOtherCalls();
+            release.SetResult();
+            await pipeline;
 
             // Assert
-            progressUpdates.Should().NotBeEmpty();
-            progressUpdates.Should().Contain(s => s.Stage == "transcribing");
-            progressUpdates.Should().Contain(s => s.Stage == "summarizing");
-            progressUpdates.Should().Contain(s => s.Stage == "generating-speech");
-            progressUpdates.Should().Contain(s => s.Stage == "complete");
+            progressUpdates.Select(s => s.Stage).Should().Equal("downloading", "downloaded", "transcribing",
+                "transcribed", "summarizing", "summarized", "generating-speech");
+            progressUpdates.Select(s => s.Progress).Should().BeInAscendingOrder();
+            progressUpdates.Should().OnlyContain(s => s.FilePath == null && s.SummaryAudioPath == null);
+        }
+
+        [Fact]
+        public async Task ProcessAndSummarizeEpisodeAsync_DisconnectDuringProgress_StopsBeforeDownload()
+        {
+            using var cts = new CancellationTokenSource();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                _audioService.ProcessAndSummarizeEpisodeAsync("https://example.com/test.mp3", status =>
+                {
+                    cts.Cancel();
+                    return Task.CompletedTask;
+                }, cts.Token));
+
+            _httpHandler.VerifyNoOtherCalls();
+            _storageServiceMock.VerifyNoOtherCalls();
+            _azureOpenAIServiceMock.VerifyNoOtherCalls();
         }
         #endregion
 

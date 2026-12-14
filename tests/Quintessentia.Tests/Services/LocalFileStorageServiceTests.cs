@@ -98,6 +98,20 @@ namespace Quintessentia.Tests.Services
         }
 
         [Fact]
+        public async Task OpenReadAsync_AllowsSeekingAcrossConcurrentPlaybackRequests()
+        {
+            using var audio = new MemoryStream(new byte[] { 10, 20, 30, 40 });
+            await _service.UploadStreamAsync("summaries", "episode.mp3", audio);
+
+            await using var first = await _service.OpenReadAsync("summaries", "episode.mp3");
+            await using var second = await _service.OpenReadAsync("summaries", "episode.mp3");
+            first.Seek(-2, SeekOrigin.End);
+            first.ReadByte().Should().Be(30);
+            second.ReadByte().Should().Be(10);
+            first.CanWrite.Should().BeFalse();
+        }
+
+        [Fact]
         public async Task DownloadToStreamAsync_DownloadsFileSuccessfully()
         {
             // Arrange

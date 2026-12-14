@@ -42,42 +42,40 @@ namespace Quintessentia.Services
                 throw new FileNotFoundException($"Episode not found: {cacheKey}");
             }
 
-            // Check if summary exists
-            var hasSummary = await _metadataService.SummaryExistsAsync(cacheKey, cancellationToken);
+            var hasAudio = await _metadataService.SummaryExistsAsync(cacheKey, cancellationToken);
+            AudioSummary? metadata = null;
+
+            if (hasAudio)
+            {
+                try
+                {
+                    metadata = await _metadataService.GetSummaryMetadataAsync(cacheKey, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Could not load summary metadata for episode: {CacheKey}", cacheKey);
+                }
+            }
 
             string? summaryText = null;
-            int? transcriptWordCount = null;
-            int? summaryWordCount = null;
-            string? summaryAudioPath = null;
-
-            // If summary exists, load the summary text and metadata
-            if (hasSummary)
+            try
             {
-                var summaryMetadata = await _metadataService.GetSummaryMetadataAsync(cacheKey, cancellationToken);
-                if (summaryMetadata != null)
+                var container = _storageConfiguration.GetContainerName("Transcripts");
+                var blobName = $"{cacheKey}_summary.txt";
+
+                // Text is saved before narration, so it can still be read if audio generation failed.
+                if (hasAudio || await _storageService.ExistsAsync(container, blobName, cancellationToken))
                 {
-                    var transcriptsContainer = _storageConfiguration.GetContainerName("Transcripts");
-                    var summaryTextBlobName = $"{cacheKey}_summary.txt";
-
-                    try
-                    {
-                        var summaryTextStream = new MemoryStream();
-                        await _storageService.DownloadToStreamAsync(transcriptsContainer, summaryTextBlobName, summaryTextStream, cancellationToken);
-                        summaryTextStream.Position = 0;
-                        using var reader = new StreamReader(summaryTextStream);
-                        var rawSummaryText = await reader.ReadToEndAsync(cancellationToken);
-                        summaryText = TrimNonAlphanumeric(rawSummaryText);
-                        summaryWordCount = summaryMetadata.SummaryWordCount;
-                        transcriptWordCount = summaryMetadata.TranscriptWordCount;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Could not load summary text for episode: {CacheKey}", cacheKey);
-                    }
-
-                    // Set the summary audio path to indicate it exists
-                    summaryAudioPath = "available";
+                    using var stream = new MemoryStream();
+                    await _storageService.DownloadToStreamAsync(container, blobName, stream, cancellationToken);
+                    stream.Position = 0;
+                    using var reader = new StreamReader(stream);
+                    summaryText = (await reader.ReadToEndAsync(cancellationToken)).Trim();
                 }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not load summary text for episode: {CacheKey}", cacheKey);
             }
 
             return new AudioProcessResult
@@ -87,11 +85,11 @@ namespace Quintessentia.Services
                 EpisodeId = cacheKey,
                 FilePath = "cached",
                 WasCached = true,
-                SummaryAudioPath = summaryAudioPath,
-                SummaryWasCached = hasSummary,
+                SummaryAudioPath = hasAudio ? "available" : null,
+                SummaryWasCached = hasAudio,
                 SummaryText = summaryText,
-                TranscriptWordCount = transcriptWordCount,
-                SummaryWordCount = summaryWordCount
+                TranscriptWordCount = metadata?.TranscriptWordCount,
+                SummaryWordCount = metadata?.SummaryWordCount
             };
         }
 
@@ -116,11 +114,7 @@ namespace Quintessentia.Services
             var containerName = _storageConfiguration.GetContainerName("Episodes");
             var blobName = $"{cacheKey}.mp3";
 
-            var stream = new MemoryStream();
-            await _storageService.DownloadToStreamAsync(containerName, blobName, stream, cancellationToken);
-            stream.Position = 0;
-
-            return stream;
+            return await _storageService.OpenReadAsync(containerName, blobName, cancellationToken);
         }
 
         public async Task<Stream> GetSummaryStreamAsync(string episodeId, CancellationToken cancellationToken = default)
@@ -144,34 +138,7 @@ namespace Quintessentia.Services
             var containerName = _storageConfiguration.GetContainerName("Summaries");
             var blobName = $"{cacheKey}_summary.mp3";
 
-            var stream = new MemoryStream();
-            await _storageService.DownloadToStreamAsync(containerName, blobName, stream, cancellationToken);
-            stream.Position = 0;
-
-            return stream;
-        }
-
-        private string TrimNonAlphanumeric(string text)
-        {
-            if (string.IsNullOrEmpty(text))
-                return text;
-
-            // Find first alphanumeric character from the start
-            int start = 0;
-            while (start < text.Length && !char.IsLetterOrDigit(text[start]))
-            {
-                start++;
-            }
-
-            // Find last alphanumeric character from the end
-            int end = text.Length - 1;
-            while (end >= start && !char.IsLetterOrDigit(text[end]))
-            {
-                end--;
-            }
-
-            // Return trimmed substring
-            return start <= end ? text.Substring(start, end - start + 1) : string.Empty;
+            return await _storageService.OpenReadAsync(containerName, blobName, cancellationToken);
         }
     }
 }

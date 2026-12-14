@@ -1,9 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using Quintessentia.Models;
 using Quintessentia.Services.Contracts;
-using System.Diagnostics;
-using System.Text.Json;
 using System.Text;
+using System.Text.Json;
 
 namespace Quintessentia.Controllers
 {
@@ -13,6 +12,7 @@ namespace Quintessentia.Controllers
         private readonly IEpisodeQueryService _episodeQueryService;
         private readonly IProcessingProgressService _progressService;
         private readonly ICacheKeyService _cacheKeyService;
+        private readonly IValidationService _validationService;
         private readonly ILogger<AudioController> _logger;
 
         public AudioController(
@@ -20,12 +20,14 @@ namespace Quintessentia.Controllers
             IEpisodeQueryService episodeQueryService,
             IProcessingProgressService progressService,
             ICacheKeyService cacheKeyService,
+            IValidationService validationService,
             ILogger<AudioController> logger)
         {
             _audioService = audioService;
             _episodeQueryService = episodeQueryService;
             _progressService = progressService;
             _cacheKeyService = cacheKeyService;
+            _validationService = validationService;
             _logger = logger;
         }
 
@@ -34,53 +36,38 @@ namespace Quintessentia.Controllers
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(audioUrl))
+                cancellationToken.ThrowIfCancellationRequested();
+                var (isValid, message) = _validationService.ValidateAudioUrl(audioUrl);
+                if (!isValid)
                 {
-                    return BadRequest("MP3 URL is required.");
+                    return BadRequest(message);
                 }
 
-                // Validate URL format
-                if (!Uri.TryCreate(audioUrl, UriKind.Absolute, out var uri) || 
-                    (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                {
-                    return BadRequest("Invalid URL format. Please provide a valid HTTP or HTTPS URL.");
-                }
-
-                // Generate cache key from URL
+                audioUrl = audioUrl.Trim();
                 var cacheKey = _cacheKeyService.GenerateFromUrl(audioUrl);
-
-                // Check if already cached before attempting download
-                var wasCached = await _audioService.IsEpisodeCachedAsync(cacheKey, cancellationToken);
-
-                // Download or retrieve cached episode (pass the full URL as the "episodeId")
-                var episodePath = await _audioService.GetOrDownloadEpisodeAsync(audioUrl, cancellationToken);
-
-                if (string.IsNullOrEmpty(episodePath))
+                var wasCached = await _audioService.IsEpisodeCachedAsync(audioUrl, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!wasCached)
                 {
-                    return BadRequest("Failed to download or retrieve episode.");
+                    var path = await _audioService.DownloadEpisodeAsync(audioUrl, cacheKey, cancellationToken);
+                    if (string.IsNullOrEmpty(path))
+                    {
+                        return BadRequest("Failed to download or retrieve episode.");
+                    }
                 }
 
-                // Return success without exposing file path
-                var result = new AudioProcessResult
+                return View("Result", new AudioProcessResult
                 {
                     Success = true,
                     Message = wasCached ? "Episode retrieved from cache" : "Episode downloaded successfully",
                     EpisodeId = cacheKey,
-                    FilePath = "cached", // Don't expose actual file path
+                    FilePath = "cached",
                     WasCached = wasCached
-                };
-
-                return View("Result", result);
+                });
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.LogError(ex, "HTTP error downloading audio from URL: {Url}", audioUrl);
-                return View("Error", new ErrorViewModel { Message = "Failed to download the audio. Please check the URL and try again." });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error processing audio URL: {Url}", audioUrl);
-                return View("Error", new ErrorViewModel { Message = "An error occurred while processing your request." });
+                return View("Error", new ErrorViewModel { Message = ProcessingError(ex) });
             }
         }
 
@@ -96,7 +83,7 @@ namespace Quintessentia.Controllers
             {
                 return NotFound("Episode not found.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error downloading episode: {EpisodeId}", episodeId);
                 return NotFound("Episode not found.");
@@ -115,121 +102,31 @@ namespace Quintessentia.Controllers
             string? settingsTtsResponseFormat = null,
             bool? settingsEnableAutoplay = null)
         {
-            var stopwatch = Stopwatch.StartNew();
-            
+            var cancellationToken = HttpContext.RequestAborted;
             try
             {
-                if (string.IsNullOrWhiteSpace(audioUrl))
+                var result = await RunPipelineAsync(audioUrl, _ => Task.CompletedTask,
+                    settingsEndpoint, settingsKey, settingsWhisperDeployment, settingsGptDeployment,
+                    settingsTtsDeployment, settingsTtsSpeedRatio, settingsTtsResponseFormat, settingsEnableAutoplay);
+                if (!result.Success)
                 {
-                    return BadRequest("MP3 URL is required.");
+                    return BadRequest(result.Message);
                 }
 
-                // Create settings object if any overrides are provided
-                AzureOpenAISettings? customSettings = null;
-                if (!string.IsNullOrWhiteSpace(settingsEndpoint) ||
-                    !string.IsNullOrWhiteSpace(settingsKey) ||
-                    !string.IsNullOrWhiteSpace(settingsWhisperDeployment) ||
-                    !string.IsNullOrWhiteSpace(settingsGptDeployment) ||
-                    !string.IsNullOrWhiteSpace(settingsTtsDeployment) ||
-                    settingsTtsSpeedRatio.HasValue ||
-                    !string.IsNullOrWhiteSpace(settingsTtsResponseFormat) ||
-                    settingsEnableAutoplay.HasValue)
+                if (result.SummaryWasCached)
                 {
-                    customSettings = new AzureOpenAISettings
-                    {
-                        Endpoint = settingsEndpoint,
-                        Key = settingsKey,
-                        WhisperDeployment = settingsWhisperDeployment,
-                        GptDeployment = settingsGptDeployment,
-                        TtsDeployment = settingsTtsDeployment,
-                        TtsSpeedRatio = settingsTtsSpeedRatio,
-                        TtsResponseFormat = settingsTtsResponseFormat,
-                        EnableAutoplay = settingsEnableAutoplay
-                    };
-                    _logger.LogInformation("Using custom Azure OpenAI settings for this request");
+                    // Unlike the streaming client, the regular form renders the result immediately.
+                    var saved = await _episodeQueryService.GetResultAsync(result.EpisodeId, cancellationToken);
+                    saved.Message = result.Message;
+                    saved.ProcessingDuration = result.ProcessingDuration;
+                    result = saved;
                 }
-
-                // Validate URL format
-                if (!Uri.TryCreate(audioUrl, UriKind.Absolute, out var uri) || 
-                    (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                {
-                    return BadRequest("Invalid URL format. Please provide a valid HTTP or HTTPS URL.");
-                }
-
-                // Generate cache key from URL
-                var cacheKey = _cacheKeyService.GenerateFromUrl(audioUrl);
-
-                // Check if already cached before attempting download
-                var wasCached = await _audioService.IsEpisodeCachedAsync(cacheKey, HttpContext.RequestAborted);
-                var summaryWasCached = await _audioService.IsSummaryCachedAsync(cacheKey, HttpContext.RequestAborted);
-
-                // Download or retrieve cached episode (pass the full URL as the "episodeId")
-                var episodePath = await _audioService.GetOrDownloadEpisodeAsync(audioUrl, HttpContext.RequestAborted);
-
-                if (string.IsNullOrEmpty(episodePath))
-                {
-                    return BadRequest("Failed to download or retrieve episode.");
-                }
-
-                // Store custom settings in HttpContext for services to access
-                if (customSettings != null)
-                {
-                    HttpContext.Items["AzureOpenAISettings"] = customSettings;
-                }
-
-                // Process through AI pipeline (transcription, summarization, TTS)
-                _logger.LogInformation("Starting AI processing pipeline for episode: {CacheKey}", cacheKey);
-                var summaryAudioPath = await _audioService.ProcessAndSummarizeEpisodeAsync(cacheKey, HttpContext.RequestAborted);
-
-                stopwatch.Stop();
-
-                // Load transcript and summary text for display
-                var transcriptPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_transcript.txt");
-                var summaryTextPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_summary.txt");
-
-                string? summaryText = null;
-                int? transcriptWordCount = null;
-                int? summaryWordCount = null;
-
-                if (System.IO.File.Exists(summaryTextPath))
-                {
-                    summaryText = TrimNonAlphanumeric(await System.IO.File.ReadAllTextAsync(summaryTextPath));
-                    summaryWordCount = summaryText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                }
-
-                if (System.IO.File.Exists(transcriptPath))
-                {
-                    var transcript = await System.IO.File.ReadAllTextAsync(transcriptPath);
-                    transcriptWordCount = transcript.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                }
-
-                // Return success with comprehensive result
-                var result = new AudioProcessResult
-                {
-                    Success = true,
-                    Message = summaryWasCached ? "Summary retrieved from cache" : "Episode processed and summarized successfully",
-                    EpisodeId = cacheKey,
-                    FilePath = "cached", // Don't expose actual file path
-                    WasCached = wasCached,
-                    SummaryAudioPath = summaryAudioPath,
-                    SummaryWasCached = summaryWasCached,
-                    SummaryText = summaryText,
-                    ProcessingDuration = stopwatch.Elapsed,
-                    TranscriptWordCount = transcriptWordCount,
-                    SummaryWordCount = summaryWordCount
-                };
 
                 return View("Result", result);
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.LogError(ex, "HTTP error downloading audio from URL: {Url}", audioUrl);
-                return View("Error", new ErrorViewModel { Message = "Failed to download the audio. Please check the URL and try again." });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error processing audio URL: {Url}", audioUrl);
-                return View("Error", new ErrorViewModel { Message = $"An error occurred while processing your request: {ex.Message}" });
+                return View("Error", new ErrorViewModel { Message = ProcessingError(ex) });
             }
         }
 
@@ -245,7 +142,7 @@ namespace Quintessentia.Controllers
             {
                 return NotFound("Episode not found.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error loading result for episode: {EpisodeId}", episodeId);
                 return View("Error", new ErrorViewModel { Message = "An error occurred while loading the result." });
@@ -258,20 +155,20 @@ namespace Quintessentia.Controllers
             try
             {
                 var stream = await _episodeQueryService.GetSummaryStreamAsync(episodeId, cancellationToken);
-                return File(stream, "audio/mpeg", $"{episodeId}_summary.mp3");
+                return File(stream, "audio/mpeg", $"{episodeId}_summary.mp3", enableRangeProcessing: true);
             }
             catch (FileNotFoundException)
             {
                 return NotFound("Summary not found.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error downloading summary: {EpisodeId}", episodeId);
                 return NotFound("Summary not found.");
             }
         }
 
-        [HttpGet]
+        [HttpGet, HttpPost]
         public async Task ProcessAndSummarizeStream(
             string audioUrl,
             string? settingsEndpoint = null,
@@ -283,223 +180,94 @@ namespace Quintessentia.Controllers
             string? settingsTtsResponseFormat = null,
             bool? settingsEnableAutoplay = null)
         {
-            Response.Headers.Append("Content-Type", "text/event-stream");
-            Response.Headers.Append("Cache-Control", "no-cache");
-            Response.Headers.Append("Connection", "keep-alive");
+            Response.ContentType = "text/event-stream";
+            Response.Headers.CacheControl = "no-cache";
+            Response.Headers.Connection = "keep-alive";
+            var cancellationToken = HttpContext.RequestAborted;
 
-            var stopwatch = Stopwatch.StartNew();
-
+            ProcessingStatus terminal;
             try
             {
-                if (string.IsNullOrWhiteSpace(audioUrl))
-                {
-                    await SendStatusUpdate(new ProcessingStatus
-                    {
-                        Stage = "error",
-                        Message = "MP3 URL is required",
-                        IsError = true,
-                        ErrorMessage = "MP3 URL is required"
-                    });
-                    return;
-                }
-
-                // Create settings object if any overrides are provided
-                AzureOpenAISettings? customSettings = null;
-                if (!string.IsNullOrWhiteSpace(settingsEndpoint) ||
-                    !string.IsNullOrWhiteSpace(settingsKey) ||
-                    !string.IsNullOrWhiteSpace(settingsWhisperDeployment) ||
-                    !string.IsNullOrWhiteSpace(settingsGptDeployment) ||
-                    !string.IsNullOrWhiteSpace(settingsTtsDeployment) ||
-                    settingsTtsSpeedRatio.HasValue ||
-                    !string.IsNullOrWhiteSpace(settingsTtsResponseFormat) ||
-                    settingsEnableAutoplay.HasValue)
-                {
-                    customSettings = new AzureOpenAISettings
-                    {
-                        Endpoint = settingsEndpoint,
-                        Key = settingsKey,
-                        WhisperDeployment = settingsWhisperDeployment,
-                        GptDeployment = settingsGptDeployment,
-                        TtsDeployment = settingsTtsDeployment,
-                        TtsSpeedRatio = settingsTtsSpeedRatio,
-                        TtsResponseFormat = settingsTtsResponseFormat,
-                        EnableAutoplay = settingsEnableAutoplay
-                    };
-                    _logger.LogInformation("Using custom Azure OpenAI settings for streaming request");
-                }
-
-                // Validate URL format
-                if (!Uri.TryCreate(audioUrl, UriKind.Absolute, out var uri) || 
-                    (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                {
-                    await SendStatusUpdate(new ProcessingStatus
-                    {
-                        Stage = "error",
-                        Message = "Invalid URL format",
-                        IsError = true,
-                        ErrorMessage = "Invalid URL format. Please provide a valid HTTP or HTTPS URL."
-                    });
-                    return;
-                }
-
-                // Generate cache key from URL
-                var cacheKey = _cacheKeyService.GenerateFromUrl(audioUrl);
-
-                // Get cancellation token
-                var cancellationToken = HttpContext.RequestAborted;
-
-                // Check if already cached
-                var wasCached = await _audioService.IsEpisodeCachedAsync(cacheKey, cancellationToken);
-                var summaryWasCached = await _audioService.IsSummaryCachedAsync(cacheKey, cancellationToken);
-
-                // Send initial status
-                await SendStatusUpdate(new ProcessingStatus
-                {
-                    Stage = "downloading",
-                    Message = wasCached ? "Retrieving episode from cache..." : "Downloading episode...",
-                    Progress = 10,
-                    EpisodeId = cacheKey,
-                    WasCached = wasCached
-                });
-
-                // Download or retrieve cached episode
-                var episodePath = await _audioService.GetOrDownloadEpisodeAsync(audioUrl, cancellationToken);
-
-                if (string.IsNullOrEmpty(episodePath))
-                {
-                    await SendStatusUpdate(new ProcessingStatus
-                    {
-                        Stage = "error",
-                        Message = "Failed to download episode",
-                        IsError = true,
-                        ErrorMessage = "Failed to download or retrieve episode"
-                    });
-                    return;
-                }
-
-                await SendStatusUpdate(new ProcessingStatus
-                {
-                    Stage = "downloaded",
-                    Message = wasCached ? "Episode retrieved from cache" : "Episode downloaded",
-                    Progress = 20,
-                    EpisodeId = cacheKey,
-                    FilePath = episodePath,
-                    WasCached = wasCached
-                });
-
-                // Store custom settings in HttpContext for services to access
-                if (customSettings != null)
-                {
-                    HttpContext.Items["AzureOpenAISettings"] = customSettings;
-                }
-
-                // Process through AI pipeline with progress updates
-                _logger.LogInformation("Starting AI processing pipeline for episode: {CacheKey}", cacheKey);
-                
-                var summaryAudioPath = await _audioService.ProcessAndSummarizeEpisodeAsync(cacheKey, async (status) =>
-                {
-                    await SendStatusUpdate(status);
-                }, cancellationToken);
-
-                stopwatch.Stop();
-
-                // Load transcript and summary text for final status
-                var transcriptPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_transcript.txt");
-                var summaryTextPath = Path.Combine(Path.GetDirectoryName(episodePath)!, $"{cacheKey}_summary.txt");
-
-                string? summaryText = null;
-                int? transcriptWordCount = null;
-                int? summaryWordCount = null;
-
-                if (System.IO.File.Exists(summaryTextPath))
-                {
-                    summaryText = TrimNonAlphanumeric(await System.IO.File.ReadAllTextAsync(summaryTextPath, cancellationToken));
-                    summaryWordCount = summaryText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                }
-
-                if (System.IO.File.Exists(transcriptPath))
-                {
-                    var transcript = await System.IO.File.ReadAllTextAsync(transcriptPath, cancellationToken);
-                    transcriptWordCount = transcript.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                }
-
-                // Send final completion status
-                await SendStatusUpdate(new ProcessingStatus
+                var result = await RunPipelineAsync(audioUrl, SendStatusUpdate,
+                    settingsEndpoint, settingsKey, settingsWhisperDeployment, settingsGptDeployment,
+                    settingsTtsDeployment, settingsTtsSpeedRatio, settingsTtsResponseFormat, settingsEnableAutoplay);
+                terminal = result.Success ? new ProcessingStatus
                 {
                     Stage = "complete",
-                    Message = "Processing complete!",
+                    Message = result.Message,
                     Progress = 100,
                     IsComplete = true,
-                    EpisodeId = cacheKey,
-                    FilePath = episodePath,
-                    WasCached = wasCached,
-                    SummaryAudioPath = summaryAudioPath,
-                    TranscriptWordCount = transcriptWordCount,
-                    SummaryWordCount = summaryWordCount,
-                    SummaryText = summaryText,
-                    ProcessingDuration = stopwatch.Elapsed
-                });
+                    EpisodeId = result.EpisodeId,
+                    WasCached = result.WasCached,
+                    SummaryAudioPath = result.SummaryAudioPath,
+                    TranscriptWordCount = result.TranscriptWordCount,
+                    SummaryWordCount = result.SummaryWordCount,
+                    SummaryText = result.SummaryText,
+                    ProcessingDuration = result.ProcessingDuration
+                } : ErrorStatus(result.Message);
             }
-            catch (OperationCanceledException)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
                 _logger.LogInformation("Streaming processing was cancelled by client disconnect");
-                await SendStatusUpdate(new ProcessingStatus
-                {
-                    Stage = "error",
-                    Message = "Processing was cancelled",
-                    IsError = true,
-                    ErrorMessage = "Processing was cancelled"
-                });
+                return;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error in streaming processing pipeline");
-                await SendStatusUpdate(new ProcessingStatus
-                {
-                    Stage = "error",
-                    Message = "Processing failed",
-                    IsError = true,
-                    ErrorMessage = ex.Message
-                });
+                terminal = ErrorStatus(ProcessingError(ex));
+            }
+
+            try
+            {
+                await SendStatusUpdate(terminal);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogInformation("Client disconnected before receiving the final update");
             }
         }
+
+        private Task<AudioProcessResult> RunPipelineAsync(
+            string audioUrl, Func<ProcessingStatus, Task> onProgress,
+            string? endpoint, string? key, string? whisper, string? gpt, string? tts,
+            float? speed, string? format, bool? autoplay)
+        {
+            var settings = _validationService.CreateCustomSettings(endpoint, key, whisper, gpt, tts, speed, format, autoplay);
+            if (settings != null)
+            {
+                HttpContext.Items["AzureOpenAISettings"] = settings;
+                _logger.LogInformation("Using custom Azure OpenAI settings for this request");
+            }
+
+            return _progressService.ProcessWithProgressAsync(audioUrl, settings, onProgress, HttpContext.RequestAborted);
+        }
+
+        private string ProcessingError(Exception ex)
+        {
+            _logger.LogError(ex, "Error in audio processing pipeline");
+            return ex switch
+            {
+                InvalidDataException => "That link returned a web page or an empty file. Please use a direct MP3 link.",
+                HttpRequestException => "Failed to download the audio. Please check the URL and try again.",
+                OperationCanceledException => "Processing timed out. Please try again.",
+                _ => "An error occurred while processing the audio. Please try again."
+            };
+        }
+
+        private static ProcessingStatus ErrorStatus(string message) => new()
+        {
+            Stage = "error",
+            Message = message,
+            IsError = true,
+            ErrorMessage = message
+        };
 
         private async Task SendStatusUpdate(ProcessingStatus status)
         {
-            var json = JsonSerializer.Serialize(status, new JsonSerializerOptions
-            {
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            });
-            
-            var data = $"data: {json}\n\n";
-            var bytes = Encoding.UTF8.GetBytes(data);
-            
-            await Response.Body.WriteAsync(bytes);
-            await Response.Body.FlushAsync();
+            var cancellationToken = HttpContext.RequestAborted;
+            cancellationToken.ThrowIfCancellationRequested();
+            var json = JsonSerializer.Serialize(status, JsonSerializerOptions.Web);
+            await Response.Body.WriteAsync(Encoding.UTF8.GetBytes($"data: {json}\n\n"), cancellationToken);
+            await Response.Body.FlushAsync(cancellationToken);
         }
-
-        private string TrimNonAlphanumeric(string text)
-        {
-            if (string.IsNullOrEmpty(text))
-                return text;
-
-            // Find first alphanumeric character from the start
-            int start = 0;
-            while (start < text.Length && !char.IsLetterOrDigit(text[start]))
-            {
-                start++;
-            }
-
-            // Find last alphanumeric character from the end
-            int end = text.Length - 1;
-            while (end >= start && !char.IsLetterOrDigit(text[end]))
-            {
-                end--;
-            }
-
-            // Return trimmed substring
-            return start <= end ? text.Substring(start, end - start + 1) : string.Empty;
-        }
-
     }
 }

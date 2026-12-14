@@ -10,21 +10,13 @@ namespace Quintessentia.Services.Contracts
         string GetCachedEpisodePath(string episodeId);
 
         /// <summary>
-        /// Processes an audio episode through the full AI pipeline: transcription, summarization, and TTS
+        /// Returns a cached summary or processes the episode once, using the original URL on a cache miss.
         /// </summary>
-        /// <param name="episodeId">The episode ID or cache key</param>
+        /// <param name="episodeId">An HTTP(S) URL or an existing cache key.</param>
+        /// <param name="progressCallback">Awaited once per intermediate stage, in order.</param>
         /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Path to the generated summary MP3 file</returns>
-        Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Processes an audio episode through the full AI pipeline with progress updates
-        /// </summary>
-        /// <param name="episodeId">The episode ID or cache key</param>
-        /// <param name="progressCallback">Callback to report progress updates</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Path to the generated summary MP3 file</returns>
-        Task<string> ProcessAndSummarizeEpisodeAsync(string episodeId, Action<ProcessingStatus>? progressCallback, CancellationToken cancellationToken = default);
+        Task<AudioProcessResult> ProcessAndSummarizeEpisodeAsync(
+            string episodeId, Func<ProcessingStatus, Task>? progressCallback = null, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Gets the path to a cached summary MP3 file
