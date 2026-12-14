@@ -75,7 +75,7 @@ namespace Quintessentia.Tests.Services
             cts.CancelAfter(100); // Cancel after 100ms
 
             // Act
-            var act = async () => await _service.TranscribeAudioAsync(audioFilePath, cts.Token);
+            var act = async () => await _service.TranscribeAudioAsync(audioFilePath, null, cts.Token);
 
             // Assert
             await act.Should().ThrowAsync<TaskCanceledException>();
@@ -135,7 +135,7 @@ namespace Quintessentia.Tests.Services
             cts.CancelAfter(100);
 
             // Act
-            var act = async () => await _service.SummarizeTranscriptAsync(transcript, cts.Token);
+            var act = async () => await _service.SummarizeTranscriptAsync(transcript, null, cts.Token);
 
             // Assert
             await act.Should().ThrowAsync<TaskCanceledException>();
@@ -240,7 +240,7 @@ namespace Quintessentia.Tests.Services
             cts.CancelAfter(100);
 
             // Act
-            var act = async () => await _service.GenerateSpeechAsync(text, outputPath, cts.Token);
+            var act = async () => await _service.GenerateSpeechAsync(text, outputPath, null, cts.Token);
 
             // Assert
             await act.Should().ThrowAsync<TaskCanceledException>();

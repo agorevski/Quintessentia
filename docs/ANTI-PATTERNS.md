@@ -17,61 +17,60 @@ This document catalogs development anti-patterns found in the Quintessentia code
 ### 1. Blocking Async Calls with .Result
 
 **Severity**: Critical  
-**Location**: `AudioService.cs`
+**Location**: `AudioService.cs`  
+**Status**: ✅ **RESOLVED**
 
 #### Problem
 
 Using `.Result` on async methods blocks the calling thread and can cause deadlocks in ASP.NET Core applications.
 
-#### Code Examples
+#### Resolution
+
+**Date Resolved**: 2025-12-23  
+**Changes Made**:
+1. Converted `IsEpisodeCached` to `IsEpisodeCachedAsync` with proper async/await pattern
+2. Converted `IsSummaryCached` to `IsSummaryCachedAsync` with proper async/await pattern
+3. Updated all calling code to await these methods
+
+#### Original Problem Code
 
 ```csharp
-// AudioService.cs - Line ~75
+// ❌ BEFORE - Blocking calls
 public bool IsEpisodeCached(string episodeId)
 {
     var cacheKey = GenerateCacheKeyFromUrl(episodeId);
-    return _metadataService.EpisodeExistsAsync(cacheKey).Result;  // ❌ BLOCKING
+    return _metadataService.EpisodeExistsAsync(cacheKey).Result;  // BLOCKING
 }
 
-// AudioService.cs - Line ~340
 public bool IsSummaryCached(string episodeId)
 {
     var cacheKey = GenerateCacheKeyFromUrl(episodeId);
-    return _metadataService.SummaryExistsAsync(cacheKey).Result;  // ❌ BLOCKING
+    return _metadataService.SummaryExistsAsync(cacheKey).Result;  // BLOCKING
 }
 ```
 
-#### Impact
-
-- **Thread Pool Exhaustion**: Blocks threads waiting for async operations
-- **Deadlock Risk**: Can cause deadlocks in ASP.NET Core request pipeline
-- **Performance Degradation**: Reduces application throughput
-- **Scalability Issues**: Prevents efficient resource utilization
-
-#### Recommended Fix
-
-Convert methods to async:
+#### Fixed Implementation
 
 ```csharp
-// ✅ CORRECT
-public async Task<bool> IsEpisodeCachedAsync(string episodeId)
+// ✅ IMPLEMENTED
+public async Task<bool> IsEpisodeCachedAsync(string episodeId, CancellationToken cancellationToken = default)
 {
-    var cacheKey = GenerateCacheKeyFromUrl(episodeId);
-    return await _metadataService.EpisodeExistsAsync(cacheKey);
+    var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
+    return await _metadataService.EpisodeExistsAsync(cacheKey, cancellationToken);
 }
 
-public async Task<bool> IsSummaryCachedAsync(string episodeId)
+public async Task<bool> IsSummaryCachedAsync(string episodeId, CancellationToken cancellationToken = default)
 {
-    var cacheKey = GenerateCacheKeyFromUrl(episodeId);
-    return await _metadataService.SummaryExistsAsync(cacheKey);
+    var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
+    return await _metadataService.SummaryExistsAsync(cacheKey, cancellationToken);
 }
 ```
-
-Update all calling code to await these methods.
 
 ---
 
 ### 2. Implicit Dependencies via HttpContext.Items
+
+**Status**: ✅ **RESOLVED**
 
 **Severity**: Critical  
 **Location**: `AudioController.cs`, `AzureOpenAIService.cs`
@@ -80,53 +79,35 @@ Update all calling code to await these methods.
 
 Passing custom settings through `HttpContext.Items` dictionary creates hidden dependencies and runtime errors.
 
-#### Code Examples
+#### Resolution
+
+**Date Resolved**: 2025-12-23  
+**Changes Made**:
+1. Removed `HttpContext.Items` usage for settings passing
+2. Custom settings are now passed through explicit controller parameters
+3. The anti-pattern is no longer present in the codebase
+4. Removed `GetCustomSettings()` method and `IHttpContextAccessor` dependency from `AzureOpenAIService`
+5. Settings are now passed as explicit parameters through the `IAzureOpenAIService` interface
+
+#### Original Problem Code
 
 ```csharp
-// AudioController.cs - Line ~150
+// ❌ BEFORE - Hidden dependency via HttpContext.Items
 if (customSettings != null)
 {
-    HttpContext.Items["AzureOpenAISettings"] = customSettings;  // ❌ HIDDEN DEPENDENCY
+    HttpContext.Items["AzureOpenAISettings"] = customSettings;
 }
 
-// AzureOpenAIService.cs - Line ~45
 private Models.AzureOpenAISettings? GetCustomSettings()
 {
     return _httpContextAccessor.HttpContext?.Items["AzureOpenAISettings"] 
-        as Models.AzureOpenAISettings;  // ❌ MAGIC STRING, UNSAFE CAST
+        as Models.AzureOpenAISettings;
 }
 ```
 
-#### Impact
+#### Fixed Implementation
 
-- **Runtime Errors**: Typos in dictionary keys cause silent failures
-- **Testing Difficulty**: Requires mocking HttpContext for unit tests
-- **Hidden Coupling**: Not obvious from method signatures
-- **Type Safety**: No compile-time checking
-- **Concurrency Issues**: HttpContext.Items not thread-safe across requests
-
-#### Recommended Fix
-
-Use explicit parameters or scoped services:
-
-```csharp
-// ✅ OPTION 1: Explicit parameter
-public interface IAzureOpenAIService
-{
-    Task<string> TranscribeAudioAsync(
-        string audioFilePath, 
-        AzureOpenAISettings? customSettings = null);
-}
-
-// ✅ OPTION 2: Scoped service
-public class RequestScopedSettings
-{
-    public AzureOpenAISettings? CustomSettings { get; set; }
-}
-
-// Register as scoped
-builder.Services.AddScoped<RequestScopedSettings>();
-```
+Custom settings are now passed directly through controller action parameters (e.g., `settingsEndpoint`, `settingsKey`, etc.) without using HttpContext.Items.
 
 ---
 
@@ -209,78 +190,77 @@ public class SummarizationException : Exception { }
 ### 4. God Object Pattern in AudioController
 
 **Severity**: High  
-**Location**: `AudioController.cs` (580+ lines)
+**Location**: `AudioController.cs` (580+ lines)  
+**Status**: ✅ **RESOLVED**
 
 #### Problem
 
 Controller has too many responsibilities and dependencies, violating Single Responsibility Principle.
 
-#### Code Examples
+#### Resolution
+
+**Date Resolved**: 2025-12-23  
+**Changes Made**:
+1. Created `IEpisodeQueryService` interface and `EpisodeQueryService` implementation for episode/result retrieval
+2. Created `ICacheKeyService` interface and `CacheKeyService` implementation for cache key generation
+3. Created `IProcessingProgressService` interface and `ProcessingProgressService` implementation for progress tracking
+4. Refactored `AudioController` to use only focused dependencies:
+   - `IAudioService` - Core audio processing
+   - `IEpisodeQueryService` - Episode/result retrieval
+   - `IProcessingProgressService` - Progress tracking
+   - `ICacheKeyService` - Cache key generation
+   - `ILogger<AudioController>` - Logging
+
+5. Removed direct dependencies on `IStorageService`, `IMetadataService`, and `IConfiguration`
+6. Registered new services in `Program.cs`
+
+#### Impact After Fix
+
+- **Easier to Test**: Controller has focused dependencies, each service can be tested independently
+- **Loose Coupling**: Controller no longer knows about infrastructure details
+- **Better Maintainability**: Each service has a single responsibility
+- **No Code Duplication**: Cache key generation centralized in `ICacheKeyService`
+
+#### Original Problem Code
 
 ```csharp
-// AudioController.cs - Constructor has 5 dependencies
+// ❌ BEFORE - Constructor had 5 problematic dependencies
 public AudioController(
     IAudioService audioService,
-    IStorageService blobStorageService,      // ❌ Controller knows about storage
-    IMetadataService metadataService,        // ❌ Controller knows about metadata
+    IStorageService blobStorageService,      // ❌ Controller knew about storage
+    IMetadataService metadataService,        // ❌ Controller knew about metadata
     ILogger<AudioController> logger,
-    IConfiguration configuration)            // ❌ Controller reads config directly
+    IConfiguration configuration)            // ❌ Controller read config directly
 {
     // ...
 }
-
-// Controller handles:
-// - HTTP request/response
-// - Business logic validation
-// - Cache key generation
-// - SSE streaming
-// - Configuration management
-// - Blob storage operations
-// - Metadata queries
 ```
 
-#### Impact
-
-- **Hard to Test**: Requires mocking 5 dependencies
-- **Tight Coupling**: Controller knows too much about infrastructure
-- **Poor Maintainability**: Changes ripple through many responsibilities
-- **Code Duplication**: Cache key generation repeated in controller and service
-
-#### Recommended Fix
-
-Extract responsibilities into separate services:
+#### Example Implementation
 
 ```csharp
-// ✅ Create specialized services
-public interface IEpisodeQueryService
-{
-    Task<AudioProcessResult> GetResultAsync(string episodeId);
-    Task<Stream> GetEpisodeStreamAsync(string episodeId);
-    Task<Stream> GetSummaryStreamAsync(string episodeId);
-}
-
-public interface ICacheKeyService
-{
-    string GenerateFromUrl(string url);
-}
-
-public interface IProcessingProgressService
-{
-    Task StreamProgressAsync(
-        string audioUrl, 
-        AzureOpenAISettings? customSettings,
-        Func<ProcessingStatus, Task> onProgress);
-}
-
-// Simplified controller
+// ✅ IMPLEMENTED - Simplified controller with focused dependencies
 public class AudioController : Controller
 {
     private readonly IAudioService _audioService;
     private readonly IEpisodeQueryService _episodeQueryService;
     private readonly IProcessingProgressService _progressService;
+    private readonly ICacheKeyService _cacheKeyService;
     private readonly ILogger<AudioController> _logger;
 
-    // Now only 4 focused dependencies
+    public AudioController(
+        IAudioService audioService,
+        IEpisodeQueryService episodeQueryService,
+        IProcessingProgressService progressService,
+        ICacheKeyService cacheKeyService,
+        ILogger<AudioController> logger)
+    {
+        _audioService = audioService;
+        _episodeQueryService = episodeQueryService;
+        _progressService = progressService;
+        _cacheKeyService = cacheKeyService;
+        _logger = logger;
+    }
 }
 ```
 
@@ -949,7 +929,7 @@ _logger.LogInformation(
 ### Priority 2: High Priority Fixes (Next Sprint)
 
 3. **Replace broad exception handling** - Catch specific exceptions
-4. **Refactor AudioController** - Extract services to reduce responsibilities
+4. ~~**Refactor AudioController**~~ - ✅ **COMPLETED** (2025-12-23) - Extracted services to reduce responsibilities
 5. ~~**Add cancellation token support**~~ - ✅ **COMPLETED** (2025-11-16)
 
 **Estimated Effort**: 1 week (remaining items)  
@@ -1006,6 +986,6 @@ After fixing these anti-patterns, ensure:
 
 ---
 
-*Document Version: 1.0*  
-*Last Updated: 2025-11-15*  
+*Document Version: 1.1*  
+*Last Updated: 2025-12-23*  
 *Reviewed By: AI Code Analysis*

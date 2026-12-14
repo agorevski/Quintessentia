@@ -5,32 +5,16 @@ namespace Quintessentia.Services
 {
     public class ValidationService : IValidationService
     {
-        private readonly ILogger<ValidationService> _logger;
+        private readonly IUrlValidator _urlValidator;
 
-        public ValidationService(ILogger<ValidationService> logger)
+        public ValidationService(IUrlValidator urlValidator)
         {
-            _logger = logger;
+            _urlValidator = urlValidator;
         }
 
-        public bool IsValidUrl(string url)
-        {
-            if (string.IsNullOrWhiteSpace(url))
-                return false;
+        public bool IsValidUrl(string url) => _urlValidator.ValidateUrl(url, out _);
 
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                return false;
-
-            return true;
-        }
-
-        public bool IsValidAudioUrl(string audioUrl)
-        {
-            if (string.IsNullOrWhiteSpace(audioUrl))
-                return false;
-
-            return IsValidUrl(audioUrl);
-        }
+        public bool IsValidAudioUrl(string audioUrl) => ValidateAudioUrl(audioUrl).isValid;
 
         public (bool isValid, string? message) ValidateAudioUrl(string audioUrl)
         {
@@ -39,46 +23,29 @@ namespace Quintessentia.Services
                 return (false, "MP3 URL is required.");
             }
 
-            if (!IsValidUrl(audioUrl))
+            audioUrl = audioUrl.Trim();
+            if (!_urlValidator.IsValidHttpUrl(audioUrl))
             {
                 return (false, "Invalid URL format. Please provide a valid HTTP or HTTPS URL.");
             }
 
-            return (true, null);
+            var valid = _urlValidator.ValidateUrl(audioUrl, out var message);
+            return (valid, message);
         }
 
         public AzureOpenAISettings? CreateCustomSettings(
-            string? settingsEndpoint, 
-            string? settingsKey, 
+            string? settingsEndpoint,
+            string? settingsKey,
             string? settingsWhisperDeployment,
-            string? settingsGptDeployment, 
+            string? settingsGptDeployment,
             string? settingsTtsDeployment,
-            float? settingsTtsSpeedRatio, 
+            float? settingsTtsSpeedRatio,
             string? settingsTtsResponseFormat,
             bool? settingsEnableAutoplay)
         {
-            if (!string.IsNullOrWhiteSpace(settingsEndpoint) ||
-                !string.IsNullOrWhiteSpace(settingsKey) ||
-                !string.IsNullOrWhiteSpace(settingsWhisperDeployment) ||
-                !string.IsNullOrWhiteSpace(settingsGptDeployment) ||
-                !string.IsNullOrWhiteSpace(settingsTtsDeployment) ||
-                settingsTtsSpeedRatio.HasValue ||
-                !string.IsNullOrWhiteSpace(settingsTtsResponseFormat) ||
-                settingsEnableAutoplay.HasValue)
-            {
-                return new AzureOpenAISettings
-                {
-                    Endpoint = settingsEndpoint,
-                    Key = settingsKey,
-                    WhisperDeployment = settingsWhisperDeployment,
-                    GptDeployment = settingsGptDeployment,
-                    TtsDeployment = settingsTtsDeployment,
-                    TtsSpeedRatio = settingsTtsSpeedRatio,
-                    TtsResponseFormat = settingsTtsResponseFormat,
-                    EnableAutoplay = settingsEnableAutoplay
-                };
-            }
-            return null;
+            return AzureOpenAISettings.CreateFromParameters(settingsEndpoint, settingsKey,
+                settingsWhisperDeployment, settingsGptDeployment, settingsTtsDeployment,
+                settingsTtsSpeedRatio, settingsTtsResponseFormat, settingsEnableAutoplay);
         }
     }
 }

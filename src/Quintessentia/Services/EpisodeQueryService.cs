@@ -3,6 +3,9 @@ using Quintessentia.Services.Contracts;
 
 namespace Quintessentia.Services
 {
+    /// <summary>
+    /// Service for querying episode and summary information.
+    /// </summary>
     public class EpisodeQueryService : IEpisodeQueryService
     {
         private readonly IStorageService _storageService;
@@ -25,6 +28,7 @@ namespace Quintessentia.Services
             _logger = logger;
         }
 
+        /// <inheritdoc/>
         public async Task<AudioProcessResult> GetResultAsync(string episodeId, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(episodeId))
@@ -93,6 +97,13 @@ namespace Quintessentia.Services
             };
         }
 
+        /// <summary>
+        /// Gets a stream for downloading an episode audio file.
+        /// <para>
+        /// <b>Important:</b> The caller is responsible for disposing the returned stream.
+        /// </para>
+        /// </summary>
+        /// <inheritdoc/>
         public async Task<Stream> GetEpisodeStreamAsync(string episodeId, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(episodeId))
@@ -110,13 +121,20 @@ namespace Quintessentia.Services
                 throw new FileNotFoundException($"Episode not found: {cacheKey}");
             }
 
-            // Stream from blob storage
+            // Stream from blob storage - caller is responsible for disposing
             var containerName = _storageConfiguration.GetContainerName("Episodes");
             var blobName = $"{cacheKey}.mp3";
 
             return await _storageService.OpenReadAsync(containerName, blobName, cancellationToken);
         }
 
+        /// <summary>
+        /// Gets a stream for downloading a summary audio file.
+        /// <para>
+        /// <b>Important:</b> The caller is responsible for disposing the returned stream.
+        /// </para>
+        /// </summary>
+        /// <inheritdoc/>
         public async Task<Stream> GetSummaryStreamAsync(string episodeId, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(episodeId))
@@ -134,7 +152,7 @@ namespace Quintessentia.Services
                 throw new FileNotFoundException($"Summary not found: {cacheKey}");
             }
 
-            // Stream from blob storage
+            // Stream from blob storage - caller is responsible for disposing
             var containerName = _storageConfiguration.GetContainerName("Summaries");
             var blobName = $"{cacheKey}_summary.mp3";
 

@@ -4,6 +4,9 @@ using Quintessentia.Services.Contracts;
 
 namespace Quintessentia.Services
 {
+    /// <summary>
+    /// Service for managing audio processing with real-time progress updates.
+    /// </summary>
     public class ProcessingProgressService : IProcessingProgressService
     {
         private readonly IAudioService _audioService;
@@ -20,6 +23,7 @@ namespace Quintessentia.Services
             _logger = logger;
         }
 
+        /// <inheritdoc/>
         public async Task<AudioProcessResult> ProcessWithProgressAsync(
             string audioUrl,
             AzureOpenAISettings? customSettings,
@@ -35,7 +39,7 @@ namespace Quintessentia.Services
 
             var stopwatch = Stopwatch.StartNew();
             var result = await _audioService.ProcessAndSummarizeEpisodeAsync(
-                audioUrl.Trim(), onProgress, cancellationToken);
+                audioUrl.Trim(), onProgress, customSettings, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (result.SummaryText is { } summary)
             {

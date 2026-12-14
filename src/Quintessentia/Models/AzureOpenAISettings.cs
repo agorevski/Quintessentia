@@ -24,5 +24,34 @@ namespace Quintessentia.Models
                    !string.IsNullOrWhiteSpace(TtsResponseFormat) ||
                    EnableAutoplay.HasValue;
         }
+
+        public static AzureOpenAISettings? CreateFromParameters(
+            string? endpoint, string? key, string? whisperDeployment,
+            string? gptDeployment, string? ttsDeployment, float? ttsSpeedRatio,
+            string? ttsResponseFormat, bool? enableAutoplay)
+        {
+            if (!string.IsNullOrWhiteSpace(endpoint) ||
+                !string.IsNullOrWhiteSpace(key) ||
+                !string.IsNullOrWhiteSpace(whisperDeployment) ||
+                !string.IsNullOrWhiteSpace(gptDeployment) ||
+                !string.IsNullOrWhiteSpace(ttsDeployment) ||
+                ttsSpeedRatio.HasValue ||
+                !string.IsNullOrWhiteSpace(ttsResponseFormat) ||
+                enableAutoplay.HasValue)
+            {
+                return new AzureOpenAISettings
+                {
+                    Endpoint = endpoint,
+                    Key = key,
+                    WhisperDeployment = whisperDeployment,
+                    GptDeployment = gptDeployment,
+                    TtsDeployment = ttsDeployment,
+                    TtsSpeedRatio = ttsSpeedRatio,
+                    TtsResponseFormat = ttsResponseFormat,
+                    EnableAutoplay = enableAutoplay
+                };
+            }
+            return null;
+        }
     }
 }

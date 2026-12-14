@@ -4,6 +4,9 @@ using System.Text.Json;
 
 namespace Quintessentia.Services
 {
+    /// <summary>
+    /// Local file-based implementation of metadata service for development.
+    /// </summary>
     public class LocalFileMetadataService : IMetadataService
     {
         private readonly string _basePath;
@@ -14,20 +17,16 @@ namespace Quintessentia.Services
 
         public LocalFileMetadataService(
             IConfiguration configuration,
+            JsonOptionsService jsonOptionsService,
             ILogger<LocalFileMetadataService> logger)
         {
             _logger = logger;
+            _jsonOptions = jsonOptionsService.Options;
             
             var storageBasePath = configuration["LocalStorage:BasePath"] ?? "LocalStorageData";
             _basePath = Path.Combine(storageBasePath, "metadata");
             _episodesMetadataPath = Path.Combine(_basePath, "episodes");
             _summariesMetadataPath = Path.Combine(_basePath, "summaries");
-
-            _jsonOptions = new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                PropertyNameCaseInsensitive = true
-            };
 
             // Ensure directories exist
             InitializeDirectories();
@@ -73,9 +72,14 @@ namespace Quintessentia.Services
                 _logger.LogInformation("Retrieved episode metadata: {CacheKey}", cacheKey);
                 return episode;
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error retrieving episode metadata: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "IO error retrieving episode metadata: {CacheKey}", cacheKey);
+                throw;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON deserialization error for episode metadata: {CacheKey}", cacheKey);
                 throw;
             }
         }
@@ -91,9 +95,14 @@ namespace Quintessentia.Services
                 
                 _logger.LogInformation("Saved episode metadata: {CacheKey}", episode.CacheKey);
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error saving episode metadata: {CacheKey}", episode.CacheKey);
+                _logger.LogError(ex, "IO error saving episode metadata: {CacheKey}", episode.CacheKey);
+                throw;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON serialization error for episode metadata: {CacheKey}", episode.CacheKey);
                 throw;
             }
         }
@@ -108,9 +117,9 @@ namespace Quintessentia.Services
                 _logger.LogDebug("Episode metadata exists check: {CacheKey} = {Exists}", cacheKey, exists);
                 return Task.FromResult(exists);
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error checking episode metadata existence: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "IO error checking episode metadata existence: {CacheKey}", cacheKey);
                 return Task.FromResult(false);
             }
         }
@@ -133,9 +142,14 @@ namespace Quintessentia.Services
                 _logger.LogInformation("Retrieved summary metadata: {CacheKey}", cacheKey);
                 return summary;
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error retrieving summary metadata: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "IO error retrieving summary metadata: {CacheKey}", cacheKey);
+                throw;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON deserialization error for summary metadata: {CacheKey}", cacheKey);
                 throw;
             }
         }
@@ -151,9 +165,14 @@ namespace Quintessentia.Services
                 
                 _logger.LogInformation("Saved summary metadata: {CacheKey}", cacheKey);
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error saving summary metadata: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "IO error saving summary metadata: {CacheKey}", cacheKey);
+                throw;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON serialization error for summary metadata: {CacheKey}", cacheKey);
                 throw;
             }
         }
@@ -168,9 +187,9 @@ namespace Quintessentia.Services
                 _logger.LogDebug("Summary metadata exists check: {CacheKey} = {Exists}", cacheKey, exists);
                 return Task.FromResult(exists);
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error checking summary metadata existence: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "IO error checking summary metadata existence: {CacheKey}", cacheKey);
                 return Task.FromResult(false);
             }
         }
@@ -191,9 +210,14 @@ namespace Quintessentia.Services
                     _logger.LogDebug("Episode metadata not found for deletion: {CacheKey}", cacheKey);
                 }
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error deleting episode metadata: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "IO error deleting episode metadata: {CacheKey}", cacheKey);
+                throw;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                _logger.LogError(ex, "Access denied deleting episode metadata: {CacheKey}", cacheKey);
                 throw;
             }
             
@@ -216,9 +240,14 @@ namespace Quintessentia.Services
                     _logger.LogDebug("Summary metadata not found for deletion: {CacheKey}", cacheKey);
                 }
             }
-            catch (Exception ex)
+            catch (IOException ex)
             {
-                _logger.LogError(ex, "Error deleting summary metadata: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "IO error deleting summary metadata: {CacheKey}", cacheKey);
+                throw;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                _logger.LogError(ex, "Access denied deleting summary metadata: {CacheKey}", cacheKey);
                 throw;
             }
             

@@ -14,24 +14,27 @@ namespace Quintessentia.Tests.Services
     {
         private readonly Mock<IStorageService> _storageServiceMock;
         private readonly Mock<ILogger<AzureBlobMetadataService>> _loggerMock;
-        private readonly Mock<IConfiguration> _configurationMock;
+        private readonly Mock<IStorageConfiguration> _storageConfigurationMock;
+        private readonly JsonOptionsService _jsonOptionsService;
         private readonly AzureBlobMetadataService _service;
 
         public AzureBlobMetadataServiceTests()
         {
             _storageServiceMock = new Mock<IStorageService>();
             _loggerMock = new Mock<ILogger<AzureBlobMetadataService>>();
-            _configurationMock = new Mock<IConfiguration>();
+            _storageConfigurationMock = new Mock<IStorageConfiguration>();
+            _jsonOptionsService = new JsonOptionsService();
 
             // Setup default configuration values
-            _configurationMock.Setup(c => c["AzureStorage:Containers:Episodes"]).Returns("episodes");
-            _configurationMock.Setup(c => c["AzureStorage:Containers:Transcripts"]).Returns("transcripts");
-            _configurationMock.Setup(c => c["AzureStorage:Containers:Summaries"]).Returns("summaries");
+            _storageConfigurationMock.Setup(c => c.GetContainerName("Episodes")).Returns("episodes");
+            _storageConfigurationMock.Setup(c => c.GetContainerName("Transcripts")).Returns("transcripts");
+            _storageConfigurationMock.Setup(c => c.GetContainerName("Summaries")).Returns("summaries");
 
             _service = new AzureBlobMetadataService(
                 _storageServiceMock.Object,
+                _jsonOptionsService,
                 _loggerMock.Object,
-                _configurationMock.Object);
+                _storageConfigurationMock.Object);
         }
 
         #region GetEpisodeMetadataAsync Tests
@@ -102,7 +105,7 @@ namespace Quintessentia.Tests.Services
 
             _storageServiceMock
                 .Setup(s => s.ExistsAsync("episodes", $"{cacheKey}.json", It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new Exception("Storage error"));
+                .ThrowsAsync(new Azure.RequestFailedException("Storage error"));
 
             // Act
             var result = await _service.GetEpisodeMetadataAsync(cacheKey);
@@ -242,7 +245,7 @@ namespace Quintessentia.Tests.Services
 
             _storageServiceMock
                 .Setup(s => s.ExistsAsync("episodes", $"{cacheKey}.mp3", It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new Exception("Storage error"));
+                .ThrowsAsync(new Azure.RequestFailedException("Storage error"));
 
             // Act
             var result = await _service.EpisodeExistsAsync(cacheKey);
@@ -322,7 +325,7 @@ namespace Quintessentia.Tests.Services
 
             _storageServiceMock
                 .Setup(s => s.ExistsAsync("summaries", $"{cacheKey}_summary.json", It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new Exception("Storage error"));
+                .ThrowsAsync(new Azure.RequestFailedException("Storage error"));
 
             // Act
             var result = await _service.GetSummaryMetadataAsync(cacheKey);
@@ -433,7 +436,7 @@ namespace Quintessentia.Tests.Services
 
             _storageServiceMock
                 .Setup(s => s.ExistsAsync("summaries", $"{cacheKey}_summary.mp3", It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new Exception("Storage error"));
+                .ThrowsAsync(new Azure.RequestFailedException("Storage error"));
 
             // Act
             var result = await _service.SummaryExistsAsync(cacheKey);
@@ -538,15 +541,16 @@ namespace Quintessentia.Tests.Services
         public void Constructor_UsesConfiguredContainerNames()
         {
             // Arrange
-            var configMock = new Mock<IConfiguration>();
-            configMock.Setup(c => c["AzureStorage:Containers:Episodes"]).Returns("custom-episodes");
-            configMock.Setup(c => c["AzureStorage:Containers:Summaries"]).Returns("custom-summaries");
+            var storageConfigMock = new Mock<IStorageConfiguration>();
+            storageConfigMock.Setup(c => c.GetContainerName("Episodes")).Returns("custom-episodes");
+            storageConfigMock.Setup(c => c.GetContainerName("Summaries")).Returns("custom-summaries");
 
             // Act
             var service = new AzureBlobMetadataService(
                 _storageServiceMock.Object,
+                _jsonOptionsService,
                 _loggerMock.Object,
-                configMock.Object);
+                storageConfigMock.Object);
 
             // Assert
             service.Should().NotBeNull();
@@ -556,17 +560,123 @@ namespace Quintessentia.Tests.Services
         public void Constructor_UsesDefaultContainerNames_WhenNotConfigured()
         {
             // Arrange
-            var configMock = new Mock<IConfiguration>();
-            configMock.Setup(c => c["AzureStorage:Containers:Episodes"]).Returns((string)null!);
+            var storageConfigMock = new Mock<IStorageConfiguration>();
+            storageConfigMock.Setup(c => c.GetContainerName("Episodes")).Returns("episodes");
 
             // Act
             var service = new AzureBlobMetadataService(
                 _storageServiceMock.Object,
+                _jsonOptionsService,
                 _loggerMock.Object,
-                configMock.Object);
+                storageConfigMock.Object);
 
             // Assert
             service.Should().NotBeNull();
+        }
+
+        #endregion
+
+        #region Specific Exception Type Tests
+
+        [Fact]
+        public async Task GetEpisodeMetadataAsync_WhenJsonExceptionOccurs_ReturnsNull()
+        {
+            // Arrange
+            var cacheKey = "json-error-key";
+
+            _storageServiceMock
+                .Setup(s => s.ExistsAsync("episodes", $"{cacheKey}.json", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            _storageServiceMock
+                .Setup(s => s.DownloadToStreamAsync("episodes", $"{cacheKey}.json", It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+                .Callback<string, string, Stream, CancellationToken>((container, blob, stream, ct) =>
+                {
+                    var bytes = Encoding.UTF8.GetBytes("invalid json {{{");
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Position = 0;
+                })
+                .Returns(Task.CompletedTask);
+
+            // Act
+            var result = await _service.GetEpisodeMetadataAsync(cacheKey);
+
+            // Assert
+            result.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task GetSummaryMetadataAsync_WhenJsonExceptionOccurs_ReturnsNull()
+        {
+            // Arrange
+            var cacheKey = "json-error-key";
+
+            _storageServiceMock
+                .Setup(s => s.ExistsAsync("summaries", $"{cacheKey}_summary.json", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            _storageServiceMock
+                .Setup(s => s.DownloadToStreamAsync("summaries", $"{cacheKey}_summary.json", It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+                .Callback<string, string, Stream, CancellationToken>((container, blob, stream, ct) =>
+                {
+                    var bytes = Encoding.UTF8.GetBytes("not valid json");
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Position = 0;
+                })
+                .Returns(Task.CompletedTask);
+
+            // Act
+            var result = await _service.GetSummaryMetadataAsync(cacheKey);
+
+            // Assert
+            result.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task SaveEpisodeMetadataAsync_WhenRequestFailedExceptionOccurs_Throws()
+        {
+            // Arrange
+            var episode = new AudioEpisode
+            {
+                CacheKey = "test-key",
+                OriginalUrl = "https://example.com/audio.mp3",
+                DownloadDate = DateTime.UtcNow
+            };
+
+            _storageServiceMock
+                .Setup(s => s.UploadStreamAsync("episodes", $"{episode.CacheKey}.json", It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new Azure.RequestFailedException("Upload failed"));
+
+            // Act & Assert
+            await Assert.ThrowsAsync<Azure.RequestFailedException>(() => _service.SaveEpisodeMetadataAsync(episode));
+        }
+
+        [Fact]
+        public async Task DeleteEpisodeMetadataAsync_WhenRequestFailedExceptionOccurs_Throws()
+        {
+            // Arrange
+            var cacheKey = "test-key";
+
+            _storageServiceMock
+                .Setup(s => s.DeleteAsync("episodes", $"{cacheKey}.mp3", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new Azure.RequestFailedException("Delete failed"));
+
+            // Act & Assert
+            await Assert.ThrowsAsync<Azure.RequestFailedException>(() => _service.DeleteEpisodeMetadataAsync(cacheKey));
+        }
+
+        [Fact]
+        public async Task DeleteSummaryMetadataAsync_WhenRequestFailedExceptionOccurs_Throws()
+        {
+            // Arrange
+            var cacheKey = "test-key";
+
+            _storageServiceMock
+                .Setup(s => s.DeleteAsync("summaries", $"{cacheKey}_summary.mp3", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new Azure.RequestFailedException("Delete failed"));
+
+            // Act & Assert
+            await Assert.ThrowsAsync<Azure.RequestFailedException>(() => _service.DeleteSummaryMetadataAsync(cacheKey));
         }
 
         #endregion

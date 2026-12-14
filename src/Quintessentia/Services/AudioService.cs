@@ -1,10 +1,15 @@
+using Quintessentia.Constants;
 using Quintessentia.Models;
 using Quintessentia.Services.Contracts;
 
 namespace Quintessentia.Services
 {
+    /// <summary>
+    /// Service for downloading, caching, and processing audio files.
+    /// </summary>
     public class AudioService : IAudioService
     {
+        private const int DefaultRequestTimeoutSeconds = 300;
         private readonly ILogger<AudioService> _logger;
         private readonly HttpClient _httpClient;
         private readonly IAzureOpenAIService _azureOpenAIService;
@@ -25,6 +30,7 @@ namespace Quintessentia.Services
         {
             _logger = logger;
             _httpClient = httpClientFactory.CreateClient();
+            _httpClient.Timeout = TimeSpan.FromSeconds(DefaultRequestTimeoutSeconds);
             _azureOpenAIService = azureOpenAIService;
             _storageService = storageService;
             _metadataService = metadataService;
@@ -47,10 +53,12 @@ namespace Quintessentia.Services
 
             var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
             var wasCached = await _metadataService.EpisodeExistsAsync(cacheKey, cancellationToken);
-            return await FetchEpisodeAsync(episodeId, cacheKey, wasCached, cancellationToken);
+            var tempPath = GetTempFilePath(cacheKey, ".mp3");
+            await FetchEpisodeAsync(episodeId, cacheKey, wasCached, tempPath, cancellationToken);
+            return tempPath;
         }
 
-        private async Task<string> FetchEpisodeAsync(string episodeId, string cacheKey, bool wasCached, CancellationToken cancellationToken)
+        private async Task FetchEpisodeAsync(string episodeId, string cacheKey, bool wasCached, string tempPath, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (wasCached)
@@ -59,10 +67,16 @@ namespace Quintessentia.Services
 
                 // Download to temp file for processing
                 var containerName = _storageConfiguration.GetContainerName("Episodes");
-                var tempPath = GetTempFilePath(cacheKey, ".mp3");
-                await _storageService.DownloadToFileAsync(containerName, $"{cacheKey}.mp3", tempPath, cancellationToken);
-
-                return tempPath;
+                try
+                {
+                    await _storageService.DownloadToFileAsync(containerName, $"{cacheKey}.mp3", tempPath, cancellationToken);
+                }
+                catch
+                {
+                    CleanupFile(tempPath);
+                    throw;
+                }
+                return;
             }
 
             if (!Uri.TryCreate(episodeId, UriKind.Absolute, out var uri) ||
@@ -72,7 +86,7 @@ namespace Quintessentia.Services
             }
 
             _logger.LogInformation("Episode not in cache, downloading from URL...");
-            return await DownloadEpisodeAsync(episodeId, cacheKey, cancellationToken);
+            await DownloadEpisodeToFileAsync(episodeId, cacheKey, tempPath, cancellationToken);
         }
 
         public async Task<bool> IsEpisodeCachedAsync(string episodeId, CancellationToken cancellationToken = default)
@@ -88,10 +102,11 @@ namespace Quintessentia.Services
             return GetTempFilePath(cacheKey, ".mp3");
         }
 
-        public async Task<string> DownloadEpisodeAsync(string url, string cacheKey, CancellationToken cancellationToken = default)
-        {
-            string tempPath = GetTempFilePath(cacheKey, ".mp3");
+        public Task<string> DownloadEpisodeAsync(string url, string cacheKey, CancellationToken cancellationToken = default)
+            => DownloadEpisodeToFileAsync(url, cacheKey, GetTempFilePath(cacheKey, ".mp3"), cancellationToken);
 
+        private async Task<string> DownloadEpisodeToFileAsync(string url, string cacheKey, string tempPath, CancellationToken cancellationToken)
+        {
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -131,20 +146,31 @@ namespace Quintessentia.Services
                     _logger.LogError(ex, "Error downloading episode from URL");
                 }
 
-                // Clean up temp file on error
-                if (File.Exists(tempPath))
-                {
-                    try { File.Delete(tempPath); } catch { }
-                }
-
+                CleanupFile(tempPath);
                 throw;
             }
         }
 
         private async Task DownloadMp3FileAsync(string url, string filePath, CancellationToken cancellationToken = default)
         {
-            using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            // ResponseHeadersRead ends HttpClient's timeout before the body is streamed.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(DefaultRequestTimeoutSeconds));
+            using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             response.EnsureSuccessStatusCode();
+
+            static void CheckDownloadSize(long bytes)
+            {
+                if (bytes > AudioProcessingConstants.MaxDownloadFileSizeBytes)
+                {
+                    throw new InvalidOperationException("File size exceeds maximum allowed download size.");
+                }
+            }
+
+            if (response.Content.Headers.ContentLength is long contentLength)
+            {
+                CheckDownloadSize(contentLength);
+            }
 
             // Signed links and binary downloads need not use an audio MIME type or .mp3 extension.
             var contentType = response.Content.Headers.ContentType?.MediaType;
@@ -153,10 +179,21 @@ namespace Quintessentia.Services
             {
                 throw new InvalidDataException("The audio URL returned a web page.");
             }
+            if (contentType is not null && !contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(contentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("Content type is {ContentType}, expected audio/*", contentType);
+            }
 
-            using var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            await using var contentStream = await response.Content.ReadAsStreamAsync(timeout.Token);
             await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-            await contentStream.CopyToAsync(fileStream, cancellationToken);
+            var buffer = new byte[81920];
+            int bytesRead;
+            while ((bytesRead = await contentStream.ReadAsync(buffer, timeout.Token)) > 0)
+            {
+                CheckDownloadSize(fileStream.Position + bytesRead);
+                await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), timeout.Token);
+            }
             if (fileStream.Length == 0)
             {
                 throw new InvalidDataException("The audio response was empty.");
@@ -165,8 +202,12 @@ namespace Quintessentia.Services
             _logger.LogInformation("Successfully downloaded {Bytes} bytes", fileStream.Length);
         }
 
+        /// <inheritdoc/>
         public async Task<AudioProcessResult> ProcessAndSummarizeEpisodeAsync(
-            string episodeId, Func<ProcessingStatus, Task>? progressCallback = null, CancellationToken cancellationToken = default)
+            string episodeId,
+            Func<ProcessingStatus, Task>? progressCallback = null,
+            AzureOpenAISettings? settings = null,
+            CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
@@ -205,46 +246,50 @@ namespace Quintessentia.Services
             var wasCached = await _metadataService.EpisodeExistsAsync(cacheKey, cancellationToken);
             await ReportAsync(new ProcessingStatus
             {
-                Stage = "downloading",
+                StageEnum = ProcessingStage.Downloading,
                 Message = wasCached ? "Retrieving episode from cache..." : "Downloading episode...",
-                Progress = 10,
+                Progress = ProcessingProgress.Downloading,
                 EpisodeId = cacheKey,
                 WasCached = wasCached
             });
 
-            var episodePath = await FetchEpisodeAsync(episodeId, cacheKey, wasCached, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(episodePath))
-            {
-                throw new FileNotFoundException("Episode file not found.");
-            }
-            if (new FileInfo(episodePath).Length == 0)
-            {
-                throw new InvalidDataException("The cached episode was empty.");
-            }
-
-            await ReportAsync(new ProcessingStatus
-            {
-                Stage = "downloaded",
-                Message = wasCached ? "Episode retrieved from cache" : "Episode downloaded",
-                Progress = 20,
-                EpisodeId = cacheKey,
-                WasCached = wasCached
-            });
-
+            // Concurrent requests for one episode must not delete each other's working files.
+            var workId = $"{cacheKey}_{Guid.NewGuid():N}";
+            var episodePath = GetTempFilePath(workId, ".mp3");
+            var tempSummaryAudioPath = GetTempFilePath(workId, "_summary.mp3");
+            await FetchEpisodeAsync(episodeId, cacheKey, wasCached, episodePath, cancellationToken);
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!File.Exists(episodePath))
+                {
+                    throw new FileNotFoundException("Episode file not found.");
+                }
+                if (new FileInfo(episodePath).Length == 0)
+                {
+                    throw new InvalidDataException("The cached episode was empty.");
+                }
+
+                await ReportAsync(new ProcessingStatus
+                {
+                    StageEnum = ProcessingStage.Downloaded,
+                    Message = wasCached ? "Episode retrieved from cache" : "Episode downloaded",
+                    Progress = ProcessingProgress.Downloaded,
+                    EpisodeId = cacheKey,
+                    WasCached = wasCached
+                });
+
                 // Step 1: Transcribe audio to text
                 _logger.LogInformation("Step 1/3: Transcribing audio to text...");
                 await ReportAsync(new ProcessingStatus
                 {
-                    Stage = "transcribing",
+                    StageEnum = ProcessingStage.Transcribing,
                     Message = "Transcribing audio...",
-                    Progress = 25,
+                    Progress = ProcessingProgress.Transcribing,
                     EpisodeId = cacheKey
                 });
 
-                var transcript = await _azureOpenAIService.TranscribeAudioAsync(episodePath, cancellationToken);
+                var transcript = await _azureOpenAIService.TranscribeAudioAsync(episodePath, settings, cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -259,9 +304,9 @@ namespace Quintessentia.Services
                 var transcriptWordCount = transcript.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
                 await ReportAsync(new ProcessingStatus
                 {
-                    Stage = "transcribed",
+                    StageEnum = ProcessingStage.Transcribed,
                     Message = $"Transcription complete ({transcriptWordCount:N0} words)",
-                    Progress = 40,
+                    Progress = ProcessingProgress.Transcribed,
                     EpisodeId = cacheKey,
                     TranscriptWordCount = transcriptWordCount
                 });
@@ -270,14 +315,14 @@ namespace Quintessentia.Services
                 _logger.LogInformation("Step 2/3: Summarizing transcript with GPT...");
                 await ReportAsync(new ProcessingStatus
                 {
-                    Stage = "summarizing",
+                    StageEnum = ProcessingStage.Summarizing,
                     Message = "Writing the summary...",
-                    Progress = 50,
+                    Progress = ProcessingProgress.Summarizing,
                     EpisodeId = cacheKey,
                     TranscriptWordCount = transcriptWordCount
                 });
 
-                var summary = await _azureOpenAIService.SummarizeTranscriptAsync(transcript, cancellationToken);
+                var summary = await _azureOpenAIService.SummarizeTranscriptAsync(transcript, settings, cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -291,9 +336,9 @@ namespace Quintessentia.Services
                 var summaryWordCount = summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
                 await ReportAsync(new ProcessingStatus
                 {
-                    Stage = "summarized",
+                    StageEnum = ProcessingStage.Summarized,
                     Message = $"Summary complete ({summaryWordCount:N0} words)",
-                    Progress = 70,
+                    Progress = ProcessingProgress.Summarized,
                     EpisodeId = cacheKey,
                     TranscriptWordCount = transcriptWordCount,
                     SummaryWordCount = summaryWordCount,
@@ -304,17 +349,16 @@ namespace Quintessentia.Services
                 _logger.LogInformation("Step 3/3: Generating speech from summary...");
                 await ReportAsync(new ProcessingStatus
                 {
-                    Stage = "generating-speech",
+                    StageEnum = ProcessingStage.GeneratingSpeech,
                     Message = "Creating the audio summary...",
-                    Progress = 80,
+                    Progress = ProcessingProgress.GeneratingSpeech,
                     EpisodeId = cacheKey,
                     TranscriptWordCount = transcriptWordCount,
                     SummaryWordCount = summaryWordCount
                 });
 
                 // Generate speech to temp file
-                var tempSummaryAudioPath = GetTempFilePath(cacheKey, "_summary.mp3");
-                await _azureOpenAIService.GenerateSpeechAsync(summary, tempSummaryAudioPath, cancellationToken);
+                await _azureOpenAIService.GenerateSpeechAsync(summary, tempSummaryAudioPath, settings, cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -358,14 +402,21 @@ namespace Quintessentia.Services
                 _logger.LogError(ex, "Error in AI processing pipeline for episode: {CacheKey}", cacheKey);
                 throw;
             }
+            finally
+            {
+                CleanupFile(episodePath);
+                CleanupFile(tempSummaryAudioPath);
+            }
         }
 
+        /// <inheritdoc/>
         public string GetSummaryPath(string episodeId)
         {
             var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
             return GetTempFilePath(cacheKey, "_summary.mp3");
         }
 
+        /// <inheritdoc/>
         public async Task<bool> IsSummaryCachedAsync(string episodeId, CancellationToken cancellationToken = default)
         {
             var cacheKey = _cacheKeyService.GenerateFromUrl(episodeId);
@@ -375,6 +426,18 @@ namespace Quintessentia.Services
         private string GetTempFilePath(string cacheKey, string suffix)
         {
             return Path.Combine(_tempDirectory, $"audio_{cacheKey}{suffix}");
+        }
+
+        private void CleanupFile(string filePath)
+        {
+            try
+            {
+                File.Delete(filePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Unable to remove temporary audio file");
+            }
         }
     }
 }

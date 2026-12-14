@@ -1,42 +1,37 @@
 using System.Text.Json;
+using Azure;
 using Quintessentia.Models;
 using Quintessentia.Services.Contracts;
 
 namespace Quintessentia.Services
 {
+    /// <summary>
+    /// Azure Blob Storage-based implementation of metadata service.
+    /// </summary>
     public class AzureBlobMetadataService : IMetadataService
     {
         private readonly IStorageService _storageService;
         private readonly ILogger<AzureBlobMetadataService> _logger;
-        private readonly IConfiguration _configuration;
+        private readonly IStorageConfiguration _storageConfiguration;
         private readonly JsonSerializerOptions _jsonOptions;
 
         public AzureBlobMetadataService(
             IStorageService storageService,
+            JsonOptionsService jsonOptionsService,
             ILogger<AzureBlobMetadataService> logger,
-            IConfiguration configuration)
+            IStorageConfiguration storageConfiguration)
         {
             _storageService = storageService;
             _logger = logger;
-            _configuration = configuration;
-            
-            _jsonOptions = new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            };
-        }
-
-        private string GetContainerName(string containerType)
-        {
-            return _configuration[$"AzureStorage:Containers:{containerType}"] ?? containerType.ToLower();
+            _storageConfiguration = storageConfiguration;
+            _jsonOptions = jsonOptionsService.Options;
         }
 
         public async Task<AudioEpisode?> GetEpisodeMetadataAsync(string cacheKey, CancellationToken cancellationToken = default)
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 var metadataPath = $"{cacheKey}.json";
 
                 if (!await _storageService.ExistsAsync(containerName, metadataPath, cancellationToken))
@@ -53,9 +48,14 @@ namespace Quintessentia.Services
                 _logger.LogInformation("Retrieved episode metadata for cache key: {CacheKey}", cacheKey);
                 return episode;
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error retrieving episode metadata for cache key: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "Azure storage error retrieving episode metadata for cache key: {CacheKey}", cacheKey);
+                return null;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON deserialization error for episode metadata cache key: {CacheKey}", cacheKey);
                 return null;
             }
         }
@@ -64,7 +64,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 var metadataPath = $"{episode.CacheKey}.json";
 
                 using var stream = new MemoryStream();
@@ -75,9 +75,14 @@ namespace Quintessentia.Services
                 
                 _logger.LogInformation("Saved episode metadata for cache key: {CacheKey}", episode.CacheKey);
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error saving episode metadata for cache key: {CacheKey}", episode.CacheKey);
+                _logger.LogError(ex, "Azure storage error saving episode metadata for cache key: {CacheKey}", episode.CacheKey);
+                throw;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON serialization error for episode metadata cache key: {CacheKey}", episode.CacheKey);
                 throw;
             }
         }
@@ -86,7 +91,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 
                 // Check if both the audio file and metadata exist
                 var audioExists = await _storageService.ExistsAsync(containerName, $"{cacheKey}.mp3", cancellationToken);
@@ -94,9 +99,9 @@ namespace Quintessentia.Services
                 
                 return audioExists && metadataExists;
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error checking episode existence for cache key: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "Azure storage error checking episode existence for cache key: {CacheKey}", cacheKey);
                 return false;
             }
         }
@@ -105,7 +110,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 var metadataPath = $"{cacheKey}_summary.json";
 
                 if (!await _storageService.ExistsAsync(containerName, metadataPath, cancellationToken))
@@ -122,9 +127,14 @@ namespace Quintessentia.Services
                 _logger.LogInformation("Retrieved summary metadata for cache key: {CacheKey}", cacheKey);
                 return summary;
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error retrieving summary metadata for cache key: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "Azure storage error retrieving summary metadata for cache key: {CacheKey}", cacheKey);
+                return null;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON deserialization error for summary metadata cache key: {CacheKey}", cacheKey);
                 return null;
             }
         }
@@ -133,7 +143,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 var metadataPath = $"{cacheKey}_summary.json";
 
                 using var stream = new MemoryStream();
@@ -144,9 +154,14 @@ namespace Quintessentia.Services
                 
                 _logger.LogInformation("Saved summary metadata for cache key: {CacheKey}", cacheKey);
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error saving summary metadata for cache key: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "Azure storage error saving summary metadata for cache key: {CacheKey}", cacheKey);
+                throw;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "JSON serialization error for summary metadata cache key: {CacheKey}", cacheKey);
                 throw;
             }
         }
@@ -155,7 +170,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 
                 // Check if both the summary audio and metadata exist
                 var audioExists = await _storageService.ExistsAsync(containerName, $"{cacheKey}_summary.mp3", cancellationToken);
@@ -163,9 +178,9 @@ namespace Quintessentia.Services
                 
                 return audioExists && metadataExists;
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error checking summary existence for cache key: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "Azure storage error checking summary existence for cache key: {CacheKey}", cacheKey);
                 return false;
             }
         }
@@ -174,7 +189,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Episodes");
+                var containerName = _storageConfiguration.GetContainerName("Episodes");
                 
                 // Delete both audio and metadata
                 await _storageService.DeleteAsync(containerName, $"{cacheKey}.mp3", cancellationToken);
@@ -182,9 +197,9 @@ namespace Quintessentia.Services
                 
                 _logger.LogInformation("Deleted episode metadata for cache key: {CacheKey}", cacheKey);
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error deleting episode metadata for cache key: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "Azure storage error deleting episode metadata for cache key: {CacheKey}", cacheKey);
                 throw;
             }
         }
@@ -193,7 +208,7 @@ namespace Quintessentia.Services
         {
             try
             {
-                var containerName = GetContainerName("Summaries");
+                var containerName = _storageConfiguration.GetContainerName("Summaries");
                 
                 // Delete summary audio and metadata
                 await _storageService.DeleteAsync(containerName, $"{cacheKey}_summary.mp3", cancellationToken);
@@ -201,9 +216,9 @@ namespace Quintessentia.Services
                 
                 _logger.LogInformation("Deleted summary metadata for cache key: {CacheKey}", cacheKey);
             }
-            catch (Exception ex)
+            catch (RequestFailedException ex)
             {
-                _logger.LogError(ex, "Error deleting summary metadata for cache key: {CacheKey}", cacheKey);
+                _logger.LogError(ex, "Azure storage error deleting summary metadata for cache key: {CacheKey}", cacheKey);
                 throw;
             }
         }

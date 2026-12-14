@@ -8,12 +8,12 @@ namespace Quintessentia.Services.Contracts
         bool IsValidAudioUrl(string audioUrl);
         (bool isValid, string? message) ValidateAudioUrl(string audioUrl);
         AzureOpenAISettings? CreateCustomSettings(
-            string? settingsEndpoint, 
-            string? settingsKey, 
+            string? settingsEndpoint,
+            string? settingsKey,
             string? settingsWhisperDeployment,
-            string? settingsGptDeployment, 
+            string? settingsGptDeployment,
             string? settingsTtsDeployment,
-            float? settingsTtsSpeedRatio, 
+            float? settingsTtsSpeedRatio,
             string? settingsTtsResponseFormat,
             bool? settingsEnableAutoplay);
     }

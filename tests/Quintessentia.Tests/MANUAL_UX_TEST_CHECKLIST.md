@@ -8,7 +8,7 @@ Before testing:
 - [ ] Run `dotnet run --project src/Quintessentia --launch-profile http` from the repository root
 - [ ] Use Development’s mock AI for local tests; use an appropriately configured deployment to test actual narration
 - [ ] Browser DevTools are available for inspection
-- [ ] Test with `http://localhost:5159/sample-audio.mp3` (vary the query string to exercise a cache miss)
+- [ ] Test with a public MP3 link you have permission to use. Local and private network URLs are not accepted.
 
 ---
 

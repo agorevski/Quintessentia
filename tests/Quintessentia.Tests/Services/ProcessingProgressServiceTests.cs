@@ -16,7 +16,7 @@ namespace Quintessentia.Tests.Services
         public ProcessingProgressServiceTests()
         {
             _service = new ProcessingProgressService(_audio.Object,
-                new ValidationService(NullLogger<ValidationService>.Instance),
+                new ValidationService(new UrlValidator(NullLogger<UrlValidator>.Instance)),
                 NullLogger<ProcessingProgressService>.Instance);
         }
 
@@ -26,6 +26,7 @@ namespace Quintessentia.Tests.Services
         [InlineData("   ", "MP3 URL is required")]
         [InlineData("not-a-valid-url", "Invalid URL format")]
         [InlineData("ftp://example.com/audio.mp3", "Invalid URL format")]
+        [InlineData("http://localhost/audio.mp3", "not allowed")]
         public async Task InvalidUrls_ReturnValidationMessageWithoutStartingWork(string? url, string message)
         {
             var result = await _service.ProcessWithProgressAsync(url!, null, _ => throw new InvalidOperationException());
@@ -40,8 +41,9 @@ namespace Quintessentia.Tests.Services
         {
             var stages = new List<string>();
             using var cts = new CancellationTokenSource();
-            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), cts.Token))
-                .Returns(async (string url, Func<ProcessingStatus, Task> progress, CancellationToken token) =>
+            var settings = new AzureOpenAISettings { TtsSpeedRatio = 1.2f };
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), settings, cts.Token))
+                .Returns(async (string url, Func<ProcessingStatus, Task> progress, AzureOpenAISettings? overrides, CancellationToken token) =>
                 {
                     await progress(new ProcessingStatus { Stage = "downloading", WasCached = true });
                     await progress(new ProcessingStatus { Stage = "transcribing" });
@@ -53,7 +55,7 @@ namespace Quintessentia.Tests.Services
                     };
                 });
 
-            var result = await _service.ProcessWithProgressAsync($"  {AudioUrl}  ", null, async status =>
+            var result = await _service.ProcessWithProgressAsync($"  {AudioUrl}  ", settings, async status =>
             {
                 await Task.Yield();
                 stages.Add(status.Stage);
@@ -68,7 +70,7 @@ namespace Quintessentia.Tests.Services
             result.TranscriptWordCount.Should().Be(10);
             result.SummaryWordCount.Should().Be(2);
             result.ProcessingDuration.Should().NotBeNull();
-            _audio.Verify(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), cts.Token), Times.Once);
+            _audio.Verify(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), settings, cts.Token), Times.Once);
             _audio.VerifyNoOtherCalls();
         }
 
@@ -79,7 +81,7 @@ namespace Quintessentia.Tests.Services
         [InlineData(null, null)]
         public async Task SummaryText_IsTakenFromThePipelineWithoutRequiringTemporaryTextFiles(string? raw, string? expected)
         {
-            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()))
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new AudioProcessResult { Success = true, SummaryText = raw });
 
             var result = await _service.ProcessWithProgressAsync(AudioUrl, null, _ => Task.CompletedTask);
@@ -91,7 +93,7 @@ namespace Quintessentia.Tests.Services
         [Fact]
         public async Task DownloadFailure_PropagatesWithoutDuplicateErrorUpdates()
         {
-            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()))
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), null, It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new HttpRequestException("Download failed"));
 
             await Assert.ThrowsAsync<HttpRequestException>(() =>

@@ -29,10 +29,14 @@ namespace Quintessentia.Tests.Controllers
         public AudioControllerTests()
         {
             _keys.Setup(k => k.GenerateFromUrl(AudioUrl)).Returns(EpisodeId);
-            var validation = new ValidationService(NullLogger<ValidationService>.Instance);
+            var validation = new ValidationService(new UrlValidator(NullLogger<UrlValidator>.Instance));
             var progress = new ProcessingProgressService(_audio.Object, validation, NullLogger<ProcessingProgressService>.Instance);
-            _controller = new AudioController(_audio.Object, _query.Object, progress, _keys.Object, validation,
-                NullLogger<AudioController>.Instance)
+            _controller = new AudioController(
+                new ProcessingController(_audio.Object, _keys.Object, validation, progress, _query.Object,
+                    NullLogger<ProcessingController>.Instance),
+                new DownloadController(_query.Object, NullLogger<DownloadController>.Instance),
+                new StreamController(progress, NullLogger<StreamController>.Instance),
+                new ResultController(_query.Object, NullLogger<ResultController>.Instance))
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
@@ -52,14 +56,19 @@ namespace Quintessentia.Tests.Controllers
             SummaryWordCount = cached ? null : 2
         };
 
+        private AzureOpenAISettings? _receivedSettings;
+
         private void SetupSummary(AudioProcessResult result) =>
-            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()))
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(),
+                    It.IsAny<AzureOpenAISettings?>(), It.IsAny<CancellationToken>()))
+                .Callback<string, Func<ProcessingStatus, Task>, AzureOpenAISettings?, CancellationToken>(
+                    (_, _, settings, _) => _receivedSettings = settings)
                 .ReturnsAsync(result);
 
         private static JsonElement[] ReadEvents(string body) =>
             body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries).Select(frame =>
             {
-                frame.Should().StartWith("data: ");
+                frame.Should().StartWith("data: ").And.NotContain("\n");
                 return JsonSerializer.Deserialize<JsonElement>(frame["data: ".Length..]);
             }).ToArray();
 
@@ -94,14 +103,16 @@ namespace Quintessentia.Tests.Controllers
         [InlineData("", "MP3 URL is required")]
         [InlineData("invalid-url", "Invalid URL format")]
         [InlineData("ftp://example.com/file.mp3", "Invalid URL format")]
+        [InlineData("http://localhost/file.mp3", "not allowed")]
         public async Task InvalidUrls_ReturnBadRequestOrSingleStreamError(string? url, string message)
         {
             var process = await _controller.Process(url!, CancellationToken.None);
+            process.Should().BeOfType<ViewResult>().Subject.Model.Should().BeOfType<ErrorViewModel>().Subject.Message.Should().Contain(message);
+            _controller.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
             var summary = await _controller.ProcessAndSummarize(url!);
+            summary.Should().BeOfType<ViewResult>().Subject.Model.Should().BeOfType<ErrorViewModel>().Subject.Message.Should().Contain(message);
             await _controller.ProcessAndSummarizeStream(url!);
 
-            process.Should().BeOfType<BadRequestObjectResult>().Subject.Value.Should().BeOfType<string>().Subject.Should().Contain(message);
-            summary.Should().BeOfType<BadRequestObjectResult>();
             var error = Events().Should().ContainSingle().Subject;
             error.GetProperty("isError").GetBoolean().Should().BeTrue();
             error.GetProperty("message").GetString().Should().Contain(message);
@@ -145,7 +156,7 @@ namespace Quintessentia.Tests.Controllers
             model.SummaryText.Should().Be(expected);
             model.TranscriptWordCount.Should().Be(100);
             model.SummaryWordCount.Should().Be(2);
-            _audio.Verify(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
+            _audio.Verify(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), null, It.IsAny<CancellationToken>()), Times.Once);
             _audio.VerifyNoOtherCalls();
             _query.VerifyNoOtherCalls();
         }
@@ -153,7 +164,9 @@ namespace Quintessentia.Tests.Controllers
         [Fact]
         public async Task ProcessAndSummarize_CachedSummary_LoadsSavedTextForRegularForm()
         {
-            SetupSummary(Summary(cached: true));
+            var cached = Summary(cached: true);
+            cached.Message = "Summary retrieved from cache";
+            SetupSummary(cached);
             var saved = Summary(cached: true);
             saved.SummaryText = "Saved text.";
             _query.Setup(q => q.GetResultAsync(EpisodeId, It.IsAny<CancellationToken>())).ReturnsAsync(saved);
@@ -163,13 +176,15 @@ namespace Quintessentia.Tests.Controllers
             var model = result.Should().BeOfType<ViewResult>().Subject.Model.Should().BeOfType<AudioProcessResult>().Subject;
             model.SummaryText.Should().Be("Saved text.");
             model.SummaryWasCached.Should().BeTrue();
+            model.Message.Should().Be(cached.Message);
+            model.ProcessingDuration.Should().NotBeNull();
             _query.Verify(q => q.GetResultAsync(EpisodeId, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public async Task CustomSettings_AreAvailableInHttpContextForBothEndpoints(bool stream)
+        public async Task CustomSettings_ArePassedExplicitlyForBothEndpoints(bool stream)
         {
             SetupSummary(Summary());
             const string endpoint = "https://custom.openai.azure.com/";
@@ -182,7 +197,8 @@ namespace Quintessentia.Tests.Controllers
                 await _controller.ProcessAndSummarize(AudioUrl, endpoint, "custom-key", "whisper", "gpt", "tts", 1.5f, "wav", true);
             }
 
-            var settings = _controller.HttpContext.Items["AzureOpenAISettings"].Should().BeOfType<AzureOpenAISettings>().Subject;
+            _controller.HttpContext.Items.Should().NotContainKey("AzureOpenAISettings");
+            var settings = _receivedSettings.Should().BeOfType<AzureOpenAISettings>().Subject;
             settings.Endpoint.Should().Be(endpoint);
             settings.Key.Should().Be("custom-key");
             settings.WhisperDeployment.Should().Be("whisper");
@@ -202,7 +218,7 @@ namespace Quintessentia.Tests.Controllers
             SetupSummary(Summary());
             await _controller.ProcessAndSummarize(AudioUrl, settingsEndpoint: endpoint, settingsTtsSpeedRatio: speed);
 
-            var settings = _controller.HttpContext.Items["AzureOpenAISettings"].Should().BeOfType<AzureOpenAISettings>().Subject;
+            var settings = _receivedSettings.Should().BeOfType<AzureOpenAISettings>().Subject;
             settings.Endpoint.Should().Be(endpoint);
             settings.TtsSpeedRatio.Should().Be(speed);
         }
@@ -214,7 +230,8 @@ namespace Quintessentia.Tests.Controllers
                 .ReturnsAsync((string)null!);
             var result = await _controller.Process(AudioUrl, CancellationToken.None);
 
-            result.Should().BeOfType<BadRequestObjectResult>();
+            result.Should().BeOfType<ViewResult>().Subject.Model.Should().BeOfType<ErrorViewModel>().Subject.Message.Should().Contain("Failed to download");
+            _controller.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         }
 
         [Theory]
@@ -237,9 +254,12 @@ namespace Quintessentia.Tests.Controllers
             _query.Setup(q => q.GetEpisodeStreamAsync(EpisodeId, It.IsAny<CancellationToken>())).ThrowsAsync(new FileNotFoundException());
             _query.Setup(q => q.GetSummaryStreamAsync(EpisodeId, It.IsAny<CancellationToken>())).ThrowsAsync(new FileNotFoundException());
 
-            (await _controller.Result(EpisodeId, CancellationToken.None)).Should().BeOfType<NotFoundObjectResult>();
+            (await _controller.Result(EpisodeId, CancellationToken.None)).Should().BeOfType<ViewResult>().Subject.ViewName.Should().Be("Error");
+            _controller.Response.StatusCode.Should().Be(StatusCodes.Status404NotFound);
             (await _controller.Download(EpisodeId, CancellationToken.None)).Should().BeOfType<NotFoundObjectResult>();
-            (await _controller.DownloadSummary(EpisodeId, CancellationToken.None)).Should().BeOfType<NotFoundObjectResult>();
+            _controller.Response.StatusCode = StatusCodes.Status200OK;
+            (await _controller.DownloadSummary(EpisodeId, CancellationToken.None)).Should().BeOfType<ViewResult>().Subject.ViewName.Should().Be("Error");
+            _controller.Response.StatusCode.Should().Be(StatusCodes.Status404NotFound);
         }
 
         [Fact]
@@ -256,9 +276,11 @@ namespace Quintessentia.Tests.Controllers
 
             download.ContentType.Should().Be("audio/mpeg");
             download.FileStream.Should().BeSameAs(episode);
+            download.FileStream.CanRead.Should().BeTrue();
             playback.ContentType.Should().Be("audio/mpeg");
             playback.FileDownloadName.Should().Be($"{EpisodeId}_summary.mp3");
             playback.FileStream.Should().BeSameAs(summary);
+            playback.FileStream.CanRead.Should().BeTrue();
             playback.EnableRangeProcessing.Should().BeTrue();
         }
 
@@ -277,7 +299,7 @@ namespace Quintessentia.Tests.Controllers
                 "timeout" => new TaskCanceledException(detail),
                 _ => new Exception(detail)
             };
-            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()))
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), null, It.IsAny<CancellationToken>()))
                 .ThrowsAsync(exception);
 
             var result = await _controller.ProcessAndSummarize(AudioUrl);
@@ -296,11 +318,12 @@ namespace Quintessentia.Tests.Controllers
         [Fact]
         public async Task ProcessAndSummarizeStream_EmitsOrderedCamelCaseEventsAndOneCompletion()
         {
-            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), It.IsAny<CancellationToken>()))
-                .Returns(async (string url, Func<ProcessingStatus, Task> progress, CancellationToken token) =>
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), null, It.IsAny<CancellationToken>()))
+                .Returns(async (string url, Func<ProcessingStatus, Task> progress, AzureOpenAISettings? settings, CancellationToken token) =>
                 {
                     await progress(new ProcessingStatus { Stage = "downloading", Progress = 10 });
                     await progress(new ProcessingStatus { Stage = "transcribing", Progress = 25 });
+                    await progress(new ProcessingStatus { Stage = "complete", IsComplete = true });
                     return Summary();
                 });
 
@@ -322,8 +345,8 @@ namespace Quintessentia.Tests.Controllers
         {
             using var cts = new CancellationTokenSource();
             _controller.HttpContext.RequestAborted = cts.Token;
-            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), cts.Token))
-                .Returns(async (string url, Func<ProcessingStatus, Task> progress, CancellationToken token) =>
+            _audio.Setup(a => a.ProcessAndSummarizeEpisodeAsync(AudioUrl, It.IsAny<Func<ProcessingStatus, Task>>(), null, cts.Token))
+                .Returns(async (string url, Func<ProcessingStatus, Task> progress, AzureOpenAISettings? settings, CancellationToken token) =>
                 {
                     await progress(new ProcessingStatus { Stage = "downloading" });
                     cts.Cancel();
@@ -337,18 +360,25 @@ namespace Quintessentia.Tests.Controllers
         }
 
         [Theory]
-        [InlineData("GET")]
-        [InlineData("POST")]
-        public async Task ProcessAndSummarizeStream_BindsQueryOrFormAndImmediatelyCompletesCachedResult(string method)
+        [InlineData("GET", "Audio")]
+        [InlineData("POST", "Audio")]
+        [InlineData("GET", "Stream")]
+        [InlineData("POST", "Stream")]
+        public async Task ProcessAndSummarizeStream_BindsQueryOrFormAndImmediatelyCompletesCachedResult(string method, string controller)
         {
             SetupSummary(Summary(cached: true));
             using var server = new TestServer(new WebHostBuilder()
                 .ConfigureServices(services =>
                 {
                     services.AddControllersWithViews().AddApplicationPart(typeof(AudioController).Assembly);
+                    services.AddScoped<ProcessingController>();
+                    services.AddScoped<DownloadController>();
+                    services.AddScoped<StreamController>();
+                    services.AddScoped<ResultController>();
                     services.AddSingleton(_audio.Object);
                     services.AddSingleton(_query.Object);
                     services.AddSingleton(_keys.Object);
+                    services.AddSingleton<IUrlValidator, UrlValidator>();
                     services.AddSingleton<IValidationService, ValidationService>();
                     services.AddSingleton<IProcessingProgressService, ProcessingProgressService>();
                 })
@@ -358,7 +388,7 @@ namespace Quintessentia.Tests.Controllers
                     app.UseEndpoints(routes => routes.MapDefaultControllerRoute());
                 }));
             using var client = server.CreateClient();
-            const string endpoint = "/Audio/ProcessAndSummarizeStream";
+            var endpoint = $"/{controller}/ProcessAndSummarizeStream";
             using var form = new MultipartFormDataContent { { new StringContent(AudioUrl), "audioUrl" } };
             using var response = method == "POST" ? await client.PostAsync(endpoint, form)
                 : await client.GetAsync($"{endpoint}?audioUrl={Uri.EscapeDataString(AudioUrl)}");

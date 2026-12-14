@@ -71,6 +71,9 @@
 
     // The server emits one JSON data line per event. Chunks may split a line or a UTF-8 character.
     async function readProgress(response) {
+        if (response.status === 429) {
+            return { isError: true, message: 'Too many requests. Wait a minute, then try again.' };
+        }
         if (!response.ok || !response.body) throw new Error('Stream unavailable');
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
